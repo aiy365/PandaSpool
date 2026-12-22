@@ -85,6 +85,13 @@ func (s *Server) monitorSetSnapshot(jpeg []byte) {
 // monitorTick 执行一次监控周期：抓拍 -> 与上一张对比（打印中才调用视觉）->
 // 异常推企业微信（附抓拍图）。非打印时间不抓拍、不对比、不发给大模型。
 func (s *Server) monitorTick() {
+	// 萤石监控在设置里关掉：不抓拍、不对比（抓拍本身也会失败），并重置基线
+	if !s.st.LoadSettings().Ezviz.Enabled {
+		s.monitorMu.Lock()
+		s.monitorPrev = nil
+		s.monitorMu.Unlock()
+		return
+	}
 	// 只在打印中生效：非打印时间不抓拍、不对比、不发给大模型，并重置基线快照
 	if !s.bambu.IsPrinting() {
 		s.monitorMu.Lock()
@@ -266,6 +273,9 @@ func (s *Server) weComNewsPush(cfg *store.Settings, title, desc, picUrl string) 
 // （URL 可直接作为企业微信 news 消息的配图）。
 func (s *Server) ezvizCaptureJPEG() ([]byte, string, error) {
 	cfg := s.st.LoadSettings()
+	if !cfg.Ezviz.Enabled {
+		return nil, "", fmt.Errorf("萤石监控已在设置里关闭")
+	}
 	if cfg.Ezviz.AppKey == "" || cfg.Ezviz.DeviceSerial == "" {
 		return nil, "", fmt.Errorf("萤石未配置")
 	}

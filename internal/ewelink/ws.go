@@ -24,6 +24,8 @@ type wsState struct {
 	writes  sync.Mutex // gorilla 要求同一时刻只有一个写者
 	started sync.Once
 	fails   int
+	// 本轮断开开始的时刻（连接成功清零）；界面用它决定何时提示"实时连接断开"
+	downSince time.Time
 }
 
 type wsResp struct {
@@ -57,7 +59,7 @@ func (m *wsMsg) params() map[string]any {
 }
 
 func newWSState() *wsState {
-	return &wsState{waiters: map[string]chan wsResp{}}
+	return &wsState{waiters: map[string]chan wsResp{}, downSince: time.Now()}
 }
 
 func (w *wsState) start(run func()) {
@@ -68,6 +70,16 @@ func (w *wsState) connected() bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.conn != nil
+}
+
+// downSeconds 距实时连接断开过了多少秒；连着返回 0。
+func (w *wsState) downSeconds() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.conn != nil || w.downSince.IsZero() {
+		return 0
+	}
+	return int(time.Since(w.downSince).Seconds())
 }
 
 func (w *wsState) write(conn *websocket.Conn, v any) error {
@@ -135,6 +147,9 @@ func (c *Client) wsRun() {
 			c.ws.mu.Lock()
 			c.ws.fails++
 			fails := c.ws.fails
+			if c.ws.downSince.IsZero() {
+				c.ws.downSince = time.Now()
+			}
 			c.ws.mu.Unlock()
 			delay := wsBackoff(fails)
 			var ae *APIError
@@ -260,6 +275,7 @@ func (c *Client) wsSession(region, token, apiKey, appid string) error {
 	c.ws.mu.Lock()
 	c.ws.conn = conn
 	c.ws.fails = 0
+	c.ws.downSince = time.Time{}
 	c.ws.mu.Unlock()
 	defer c.ws.drop(conn)
 	c.clearErr()

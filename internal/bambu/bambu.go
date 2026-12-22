@@ -165,6 +165,19 @@ func (c *Client) PrintingOrBoost(minutes int) bool {
 	return !end.IsZero() && time.Since(end) < time.Duration(minutes)*time.Minute
 }
 
+// FinishedWithin 打印已结束且距今不超过 minutes 分钟（低温模式：打印结束后才开净化器排气）。
+func (c *Client) FinishedWithin(minutes int) bool {
+	c.mu.RLock()
+	gcode, _ := c.snapshot["gcode_state"].(string)
+	stage := fmt.Sprint(c.snapshot["stage"])
+	end := c.printEnd
+	c.mu.RUnlock()
+	if PrintingFromState(gcode, stage) {
+		return false
+	}
+	return minutes > 0 && !end.IsZero() && time.Since(end) < time.Duration(minutes)*time.Minute
+}
+
 func PrintingFromState(gcode, stage string) bool {
 	switch strings.ToUpper(strings.TrimSpace(gcode)) {
 	case "RUNNING", "PREPARE", "SLICING", "PAUSE":
@@ -764,9 +777,6 @@ func truncate(s string, n int) string {
 	}
 	return s[:n]
 }
-
-
-
 
 // SetFilament is added for testing MQTT filament assignment
 func (c *Client) SetFilament(amsId int, trayId int, infoIdx string, color string, matType string) error {

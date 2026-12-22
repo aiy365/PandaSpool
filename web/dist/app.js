@@ -632,14 +632,25 @@ async function viewHome() {
 
   const printing = !!d.printing;
   const job = m.subtask || m.job || "";
+  // 净化/排气时长来自设置（常温延时 / 低温结束后开启），文案不再写死 10 分钟
+  const boostMin = Number(d.timings?.print_boost_minutes) || 10;
+  const coldBoostMin = Number(d.timings?.cold_boost_minutes) || 20;
+  const notifyMin = Number(d.timings?.notify_delay_minutes) || 15;
   const remain = m.remaining != null && m.remaining !== "" ? m.remaining : "—";
   const mgcode = String(m.gcode_state || "").toUpperCase();
   const mPrinting = printing && !isIdleGcode(mgcode);
   const mFinished = ["FINISH", "FINISHED"].includes(mgcode) || (!mPrinting && (Number(m.progress) === 100 || (m.print_ended_at && (Date.now() - new Date(m.print_ended_at).getTime() < 6 * 3600 * 1000))));
   const boost = m.print_boost_active
     ? (mFinished
-        ? `<span class="badge badge-info badge-sm animate-pulse">🌪️ 仓内10分钟空气循环中</span>`
+        ? `<span class="badge badge-info badge-sm animate-pulse">🌪️ 仓内 ${boostMin} 分钟空气循环中</span>`
         : `<span class="badge badge-warning badge-sm">🌪️ 强化排风开启</span>`)
+    : "";
+  // 低温模式：打印中不开出风净化，结束后开 coldBoostMin 分钟排气
+  const coldBadge = (d.weather?.cold && mPrinting)
+    ? `<span class="badge badge-info badge-sm" title="${esc(d.weather.mode || "")}">❄️ 低温模式 · 结束后开 ${coldBoostMin} 分钟排气</span>`
+    : "";
+  const notifyBadge = mFinished && !m.print_boost_active
+    ? `<span class="badge badge-ghost badge-sm" title="打印完成 ${notifyMin} 分钟后推送企业微信">📣 ${notifyMin} 分钟后通知</span>`
     : "";
   const probe = getProbeFreshness(air.ts);
   const airAge = probe.ageText;
@@ -679,8 +690,8 @@ async function viewHome() {
         statusCls: mPrinting ? "text-primary" : (mFinished ? (m.print_boost_active ? "text-info font-semibold" : (bedCooling(m.bed_temp) ? "text-warning" : "text-success")) : (m.connected ? "text-base-content/80" : "text-error")),
         val: mPrinting ? (m.progress ?? 0) : (mFinished ? "100" : (m.connected ? "就绪" : "离线")),
         unit: (mPrinting || mFinished) ? "%" : "",
-        aux: mPrinting ? [["打印耗时", `剩余约 ${m.remaining || "—"} 分钟`], ["活动任务", m.subtask || m.job || "打印中"]] : (mFinished ? [["热床状态", bedStateText(m.bed_temp)], ["后处理工况", m.print_boost_active ? "10分钟净化循环" : "自然冷却待取"]] : [["通讯协议", m.connected ? "MQTT 局域网在线" : "连接断开"], ["热床工况", `${fmtTemp1(m.bed_temp)}°C · 室温`]]),
-        meta: mPrinting ? "拓竹 A1 高速打印中" : (mFinished ? (m.print_boost_active ? "净化器加速排出废气中，预计运行 10 分钟后关机" : (bedCooling(m.bed_temp) ? "底板仍热，降温后再取件" : "底板已降温，可随时安全取件")) : "点击进入机台控制与视频监控"),
+        aux: mPrinting ? [["打印耗时", `剩余约 ${m.remaining || "—"} 分钟`], ["活动任务", m.subtask || m.job || "打印中"]] : (mFinished ? [["热床状态", bedStateText(m.bed_temp)], ["后处理工况", m.print_boost_active ? `${boostMin}分钟净化循环` : "自然冷却待取"]] : [["通讯协议", m.connected ? "MQTT 局域网在线" : "连接断开"], ["热床工况", `${fmtTemp1(m.bed_temp)}°C · 室温`]]),
+        meta: mPrinting ? "拓竹 A1 高速打印中" : (mFinished ? (m.print_boost_active ? `净化器加速排出废气中，预计运行 ${boostMin} 分钟后关机` : (bedCooling(m.bed_temp) ? "底板仍热，降温后再取件" : "底板已降温，可随时安全取件")) : "点击进入机台控制与视频监控"),
         href: "#/machine"
       })}
       ${statCard({
@@ -736,6 +747,8 @@ async function viewHome() {
             <div class="flex flex-wrap items-center gap-1.5">
               ${mqtt}
               ${boost}
+              ${coldBadge}
+              ${notifyBadge}
             </div>
           </div>
 
@@ -793,11 +806,11 @@ async function viewHome() {
                 <div class="py-3.5 px-4 ${boostRunning ? 'bg-info/10 border-info/30 text-info' : (isCooling ? 'bg-warning/10 border-warning/30 text-warning' : 'bg-success/10 border-success/30 text-success')} border rounded-xl my-2">
                   <div class="flex items-center justify-between">
                     <div class="flex items-center gap-2 font-bold text-sm">
-                      ${boostRunning ? '<span class="pulse-dot bg-info"></span> 打印完成 · 仓内 10 分钟空气循环净化中' : (isCooling ? '<span class="pulse-dot bg-warning"></span> 任务完成，热床仍在降温' : '<span>✓</span> 打印任务已完成')}
+                      ${boostRunning ? `<span class="pulse-dot bg-info"></span> 打印完成 · 仓内 ${boostMin} 分钟空气循环净化中` : (isCooling ? '<span class="pulse-dot bg-warning"></span> 任务完成，热床仍在降温' : '<span>✓</span> 打印任务已完成')}
                     </div>
                     ${boostRunning ? '<span class="badge badge-info badge-sm">智能排风联锁</span>' : ''}
                   </div>
-                  <p class="text-xs text-base-content/75 mt-1.5 leading-relaxed">${job ? `任务：${esc(job)} · ` : ""}${boostRunning ? '仓内正开启空气对流循环，加速底部空气净化器对微颗粒与气相 VOC 的过滤吸附，建议 10 分钟循环结束后再开门取件。' : (isCooling ? `热床当前 ${fmtTemp1(m.bed_temp)}°C，底板温度仍高，请等待自然冷却至室温后再取件，避免烫伤或底板形变。` : `热床已降温 (${fmtTemp1(m.bed_temp)}°C)，底板安全可取件。`)}</p>
+                  <p class="text-xs text-base-content/75 mt-1.5 leading-relaxed">${job ? `任务：${esc(job)} · ` : ""}${boostRunning ? `仓内正开启空气对流循环，加速底部空气净化器对微颗粒与气相 VOC 的过滤吸附，建议 ${boostMin} 分钟循环结束后再开门取件。` : (isCooling ? `热床当前 ${fmtTemp1(m.bed_temp)}°C，底板温度仍高，请等待自然冷却至室温后再取件，避免烫伤或底板形变。` : `热床已降温 (${fmtTemp1(m.bed_temp)}°C)，底板安全可取件。`)}</p>
                 </div>
                 <div class="grid grid-cols-2 gap-3 my-3">
                   <div class="metric-tile text-center flex flex-col justify-center py-3">
@@ -2111,8 +2124,19 @@ function swRow(label, role, icon = "") {
 
 async function viewMachine() {
   if (!$("#mach")) pageLoading("正在连接机台…");
-  const ensureShell = () => {
-    if ($("#mach")) return;
+  // 视频栏显示什么：萤石（设置里可关）+ A1 局域网摄像头；两者都没有就整栏去掉，主栏占满
+  const shellFlags = (d) => ({ ez: !!(d?.ezviz?.enabled && d?.ezviz?.configured), a1: !!(d?.bambu?.lan) });
+  let curFlags = null;
+  const ensureShell = (d) => {
+    const f = shellFlags(d);
+    if ($("#mach")) {
+      if (curFlags && curFlags.ez === f.ez && curFlags.a1 === f.a1) return;
+      $("#mach").remove(); // 布局开关变了（如在设置里关掉萤石）：重建壳，会停掉正在播的视频
+      if (window.__ez) { try { window.__ez.stop(); } catch {} window.__ez = null; }
+      if (window.__a1camTimer) { clearInterval(window.__a1camTimer); window.__a1camTimer = null; }
+      window.__a1camPlaying = false;
+    }
+    curFlags = f;
     $("#page").innerHTML = `<div id="mach">
       <div class="mach-flex">
       <!-- 右栏：视频监控（DOM 在前 = 手机端置顶；桌面端 order 靠右整栏） -->
@@ -2193,7 +2217,10 @@ async function viewMachine() {
             <h2 class="card-title text-base flex items-center gap-2">
               <span>⚡</span><span>智能插座与环境联动</span>
             </h2>
-            <span class="badge badge-ghost badge-sm text-xs">易微联通道</span>
+            <div class="flex items-center gap-1.5 flex-wrap justify-end">
+              <span id="mach-weather" class="text-xs"></span>
+              <span class="badge badge-ghost badge-sm text-xs">易微联通道</span>
+            </div>
           </div>
           <div class="space-y-1" id="mach-acts"></div>
         `)}
@@ -2233,6 +2260,9 @@ async function viewMachine() {
       </div>
     </div>`;
 
+    if (!f.a1) $("#a1cam-wrap")?.remove();
+    if (!f.ez) $("#ezviz")?.closest("section")?.remove();
+    if (!f.ez && !f.a1) $("#mach .mach-video-col")?.remove();
     $("#mach").onchange = async (e) => {
       const act = e.target.closest("[data-act]");
       if (act) {
@@ -2271,7 +2301,7 @@ async function viewMachine() {
     try { d = await api("/api/machine"); }
     catch (ex) { toast(ex.message, "error", { id: "mach" }); if (!$("#mach")) pageError(ex); return; }
     ensureCatalog();
-    ensureShell();
+    ensureShell(d);
     const b = d.bambu || {};
     const air = d.air || {};
 
@@ -2311,10 +2341,20 @@ async function viewMachine() {
         html = `<div role="alert" class="alert alert-error mb-4 text-sm"><span>⚠️ 易微联：${esc(ew.error)}</span><a href="#/settings" class="btn btn-xs btn-outline ml-auto shrink-0">去处理</a></div>`;
       } else if (ew.configured && !ew.logged_in) {
         html = `<div role="alert" class="alert alert-warning mb-4 text-sm"><span>易微联还没有可用令牌，插座开关不会动。</span><a href="#/settings" class="btn btn-xs btn-outline ml-auto shrink-0">去登录</a></div>`;
-      } else if (ew.logged_in && !ew.ws_connected) {
-        html = `<div role="alert" class="alert alert-info mb-4 text-xs"><span>易微联实时连接未建立，状态可能不是最新（会自动重连）。</span></div>`;
+      } else if (ew.logged_in && !ew.ws_connected && (ew.ws_down_sec || 0) > 60) {
+        // 刚连上/刚重登的几秒钟连不上是正常过渡，断开超过 1 分钟才提示
+        const mins = Math.round((ew.ws_down_sec || 0) / 60);
+        html = `<div role="alert" class="alert alert-info mb-4 text-xs"><span>易微联实时连接已断开约 ${mins} 分钟，正在自动重连；期间状态可能不是最新。</span></div>`;
       }
       alertBox.innerHTML = html;
+    }
+    // 天气模式角标：室外气温 + 当前净化策略
+    const wxBox = document.getElementById("mach-weather");
+    if (wxBox) {
+      const w = d.weather || {};
+      wxBox.innerHTML = (w.configured && w.temp != null)
+        ? `<span class="badge ${w.cold ? "badge-info" : "badge-ghost"} badge-xs" title="${esc(w.mode || "")}">🌤 ${Number(w.temp).toFixed(1)}°C · ${w.cold ? "低温模式" : "常温"}</span>`
+        : "";
     }
 
     if (document.querySelector("[data-t]")) {
@@ -2608,7 +2648,7 @@ async function viewMachine() {
       <div class="text-xs ${stale ? "text-warning" : "text-base-content/50"} mt-2 text-right">${air.ts ? `探头 ${esc(airAgeText(air.ts))}${stale ? " (超过 15 分钟未更新)" : ""}` : "暂无探头数据"}</div>
     `;
 
-    if (d.ezviz?.configured && $("#ezviz")) {
+    if (d.ezviz?.enabled && d.ezviz?.configured && $("#ezviz")) {
       const playBtn = $("#ez-play");
       const stopBtn = $("#ez-stop");
       if (playBtn && !playBtn.onclick) {
@@ -4425,7 +4465,6 @@ async function viewSettings(me) {
         ${field("地区（中国填 cn）", inputEl("er", `value="${esc(s.ewelink.region)}"`))}
         ${field("手机或邮箱", inputEl("ea", `value="${esc(s.ewelink.account)}" placeholder="138xxxx 或邮箱"`))}
         ${field("密码", inputEl("ep", `type="password" placeholder="已保存则留空"`))}
-        ${field("打印后加强分钟", inputEl("emin", `type="number" value="${s.automations.print_boost_minutes}"`))}
         ${field("手动改完后自动化让路（分钟，0 = 不让）", inputEl("emin2", `type="number" value="${s.automations.manual_override_minutes ?? 30}"`))}
         ${field("或粘贴 Access Token（没密码时用）", inputEl("etok", `type="password" placeholder="从 web.ewelink.cc 复制 Bearer 后面那段"`))}
       </div>
@@ -4474,9 +4513,18 @@ async function viewSettings(me) {
       </dialog>
     `, "setcat-ewelink")}
     ${card(`
-      <h2 class="card-title text-base font-bold flex items-center gap-1.5 mb-1">
-        <span>📹</span> 萤石摄像头监控 (EZVIZ)
-      </h2>
+      <div class="flex items-start justify-between gap-3 border-b border-base-300/60 pb-3 mb-3">
+        <div class="min-w-0">
+          <h2 class="card-title text-base font-bold flex items-center gap-1.5 mb-1">
+            <span>📹</span> 萤石摄像头监控 (EZVIZ)
+          </h2>
+          <p class="text-xs muted">关闭后机台页不再显示视频监控卡片并自动改为单栏布局；打印异常抓拍监控同时停用。</p>
+        </div>
+        <label class="label cursor-pointer gap-2 p-0 shrink-0 pt-1">
+          <span class="label-text text-sm ${s.ezviz.enabled ? "" : "text-base-content/50"}">${s.ezviz.enabled ? "已启用" : "已关闭"}</span>
+          <input type="checkbox" class="toggle toggle-primary toggle-sm" id="ezon" ${s.ezviz.enabled ? "checked" : ""}>
+        </label>
+      </div>
       <p class="text-sm muted mb-2">
         <a href="https://open.ys7.com/console/application.html" target="_blank" class="link link-hover">获取 AppKey / Secret</a>
         <span class="mx-1 opacity-40">·</span>
@@ -4509,8 +4557,27 @@ async function viewSettings(me) {
       <div class="card-actions"><button class="btn btn-primary" id="tz">保存并测试画面</button></div>
     `, "setcat-ezviz")}
     ${card(`
-      <h2 class="card-title">消息通知（企业微信）</h2>
-      <p class="text-sm muted">打印完成 10 分钟后自动推送到微信（无配图），免费。</p>
+      <h2 class="card-title text-base font-bold flex items-center gap-1.5 mb-1"><span>🌤</span> 天气与温度联动</h2>
+      <p class="text-xs muted mb-2">选一个地区，中枢每 15 分钟取一次室外气温（Open-Meteo，免密钥）。室外低于阈值时进入<strong>低温模式</strong>：仓内出风净化器在打印中保持关闭，打印结束后再开启一段时间排气；常温时打印中就开、结束后延时关闭。</p>
+      <div class="flex gap-2 mb-2">
+        ${inputEl("wq", `placeholder="输入城市 / 区县名，如 深圳、杭州西湖"`)}
+        <button type="button" class="btn btn-primary btn-sm shrink-0" id="wsearch">搜索地区</button>
+      </div>
+      <div id="wresults" class="mb-2"></div>
+      <div id="wstat" class="p-3 rounded-lg bg-base-200/50 border border-base-300/60 text-sm mb-2"></div>
+      <div class="row cols-3">
+        ${field("低温阈值（°C，低于即低温模式）", inputEl("wcold", `type="number" step="0.5" value="${s.weather?.cold_threshold_c ?? 5}"`))}
+        ${field("低温时：打印结束后开启（分钟）", inputEl("wcoldmin", `type="number" value="${s.automations.cold_boost_minutes ?? 20}"`))}
+        ${field("常温时：打印结束后延时关闭（分钟）", inputEl("emin", `type="number" value="${s.automations.print_boost_minutes}"`))}
+      </div>
+      <div class="card-actions flex-wrap mt-2">
+        <button type="button" class="btn btn-primary btn-sm" id="wsave">保存天气设置</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="wtest">立即刷新气温</button>
+      </div>
+    `, "setcat-weather")}
+    ${card(`
+      <h2 class="card-title text-base font-bold flex items-center gap-1.5 mb-1">消息通知（企业微信）</h2>
+      <p class="text-sm muted">打印完成 <span id="wndelay-txt">${s.automations.notify_delay_minutes ?? 15}</span> 分钟后自动推送到微信（无配图），免费。</p>
       <div class="mt-2">
         <div class="font-bold border-b pb-1 mb-2">首次接入步骤</div>
         <ol class="text-xs muted mb-3" style="line-height:1.8;padding-left:1.2em;list-style:decimal">
@@ -4528,6 +4595,7 @@ async function viewSettings(me) {
           ${field("EncodingAESKey", inputEl("wcAES", `type="password" placeholder="用于过检URL验证"`))}
           ${field("接收人（留空发全体）", inputEl("wcTo", `value="${esc(s.automations.wecom_touser || "")}" placeholder="@all 或 账号ID"`))}
         </div>
+        ${field("打印完成多久后通知（分钟）", inputEl("wndelay", `type="number" value="${s.automations.notify_delay_minutes ?? 15}"`))}
       </div>
       <div class="card-actions mt-3">
         <button class="btn btn-primary" id="savewh">保存通知设置</button>
@@ -4540,7 +4608,8 @@ async function viewSettings(me) {
     bambu: { region: $("#br").value, account: $("#ba").value, password: $("#bp").value, printer_sn: $("#bsn").value, lan_host: $("#blip")?.value || "", lan_code: $("#blcode")?.value || "" },
     ewelink: { region: $("#er").value, account: $("#ea").value, password: $("#ep").value, app_id: $("#eid")?.value || "", app_secret: $("#es")?.value || "",
       actuators: (window.__ewActs || []).map((a) => ({ id: a.id, name: a.name, ref: a.ref, icon: a.icon, role: a.role })) },
-    ezviz: { app_key: $("#zk").value, app_secret: $("#zs").value, device_serial: $("#zd").value, channel: $("#zc").value, verify_code: $("#zvc")?.value || "", rotation: $("#zr")?.value || "", crop: `${$("#zc_t")?.value||0},${$("#zc_b")?.value||0},${$("#zc_l")?.value||0},${$("#zc_r")?.value||0}` },
+    ezviz: { enabled: $("#ezon") ? $("#ezon").checked : true, app_key: $("#zk").value, app_secret: $("#zs").value, device_serial: $("#zd").value, channel: $("#zc").value, verify_code: $("#zvc")?.value || "", rotation: $("#zr")?.value || "", crop: `${$("#zc_t")?.value||0},${$("#zc_b")?.value||0},${$("#zc_l")?.value||0},${$("#zc_r")?.value||0}` },
+    weather: { name: wPlace?.name || s.weather?.name || "", lat: wPlace?.lat ?? s.weather?.lat ?? 0, lon: wPlace?.lon ?? s.weather?.lon ?? 0, cold_threshold_c: Number($("#wcold")?.value || 0) },
     air: { token: $("#at").value },
     desk: { token: $("#dt")?.value || "" },
     ai: {
@@ -4549,7 +4618,7 @@ async function viewSettings(me) {
       api_key: $("#ai_key")?.value?.trim() || "",
       model: $("#ai_model")?.value?.trim() || "",
     },
-    automations: { box_always_on: true, print_boost_minutes: Number($("#emin").value), room_on_presence: true, manual_override_minutes: Number($("#emin2")?.value || 0), wecom_corpid: $("#wcCorp")?.value || "", wecom_secret: $("#wcSec")?.value || "", wecom_agentid: $("#wcAgent")?.value || "", wecom_aeskey: $("#wcAES")?.value || "", wecom_touser: $("#wcTo")?.value || "" },
+    automations: { box_always_on: true, print_boost_minutes: Number($("#emin").value), room_on_presence: true, manual_override_minutes: Number($("#emin2")?.value || 0), cold_boost_minutes: Number($("#wcoldmin")?.value || 20), notify_delay_minutes: Number($("#wndelay")?.value || 15), wecom_corpid: $("#wcCorp")?.value || "", wecom_secret: $("#wcSec")?.value || "", wecom_agentid: $("#wcAgent")?.value || "", wecom_aeskey: $("#wcAES")?.value || "", wecom_touser: $("#wcTo")?.value || "" },
   });
   if ($("#saveai")) $("#saveai").onclick = (e) => busy(e.currentTarget, async () => {
     await api("/api/settings", { method: "PUT", body: collect() });
@@ -4691,8 +4760,8 @@ async function viewSettings(me) {
         </div>
         <div class="flex items-center gap-1 shrink-0">
           <span class="join">
-            <button type="button" class="btn btn-xs join-item btn-primary" data-sw="${esc(a.ref)}" data-on="1" ${a.ref ? "" : "disabled"}>试开</button>
-            <button type="button" class="btn btn-xs join-item btn-ghost" data-sw="${esc(a.ref)}" data-on="0" ${a.ref ? "" : "disabled"}>试关</button>
+            <button type="button" class="btn btn-xs join-item ${d?.on ? "btn-primary" : "btn-ghost"}" data-sw="${esc(a.ref)}" data-on="1" ${a.ref ? "" : "disabled"} aria-pressed="${d?.on ? "true" : "false"}" title="${d?.on ? "当前已开" : "点击开启"}">开</button>
+            <button type="button" class="btn btn-xs join-item ${d && d.on === false ? "btn-primary" : "btn-ghost"}" data-sw="${esc(a.ref)}" data-on="0" ${a.ref ? "" : "disabled"} aria-pressed="${d && d.on === false ? "true" : "false"}" title="${d && d.on === false ? "当前已关" : "点击关闭"}">关</button>
           </span>
           <button type="button" class="btn btn-xs btn-ghost" data-edit="${i}">编辑</button>
           <button type="button" class="btn btn-xs btn-ghost text-error" data-del="${i}">删</button>
@@ -4719,8 +4788,8 @@ async function viewSettings(me) {
           <td>${d.online ? '<span class="badge badge-success badge-xs">在线</span>' : '<span class="badge badge-error badge-outline badge-xs">离线</span>'} <span class="text-xs">${onTxt}</span></td>
           <td><select class="select select-bordered select-xs max-w-[11rem]" data-assign="${esc(d.id)}">${opts.join("")}</select></td>
           <td><span class="join">
-            <button type="button" class="btn btn-xs join-item btn-primary" data-sw="${esc(d.id)}" data-on="1">开</button>
-            <button type="button" class="btn btn-xs join-item btn-ghost" data-sw="${esc(d.id)}" data-on="0">关</button>
+            <button type="button" class="btn btn-xs join-item ${d.on ? "btn-primary" : "btn-ghost"}" data-sw="${esc(d.id)}" data-on="1" aria-pressed="${d.on ? "true" : "false"}" title="${d.on ? "当前已开" : "点击开启"}">开</button>
+            <button type="button" class="btn btn-xs join-item ${d.on === false ? "btn-primary" : "btn-ghost"}" data-sw="${esc(d.id)}" data-on="0" aria-pressed="${d.on === false ? "true" : "false"}" title="${d.on === false ? "当前已关" : "点击关闭"}">关</button>
           </span></td>
         </tr>`;
       }).join("")}</tbody></table></div>`;
@@ -4736,6 +4805,20 @@ async function viewSettings(me) {
   const ewSwitch = async (ref, on) => {
     const r = await api("/api/ewelink/switch", { method: "POST", body: { id: ref, on } });
     toast(`${on ? "已开" : "已关"}（服务端回执成功，${r.ms ?? "?"} ms）`, "success", { id: "ew" });
+    // 回执成功：先乐观更新让按钮立刻跟随状态，再按服务端缓存（推送到达后）重绘一次
+    const d = devByRef(ref);
+    if (d) d.on = on;
+    renderActs();
+    renderDevices();
+    setTimeout(refreshEwAll, 1500);
+  };
+  const refreshEwAll = async () => {
+    try {
+      const r = await api("/api/ewelink/status");
+      ewSt = r;
+      if (Array.isArray(r.devices) && r.devices.length) ewDevs = r.devices;
+      renderActs(); renderDevices(); renderEwStatus();
+    } catch { /* 静默 */ }
   };
   const openPick = (idx, preRef) => {
     ewPickIdx = idx;
@@ -4856,6 +4939,69 @@ async function viewSettings(me) {
     const d = describeStatus(await api("/api/settings/test/ezviz", { method: "POST", body: {} }));
     toast(d.t, d.k, { id: "ez" });
   }, "ez");
+  // 萤石开关：一拨就保存，不用再点"保存全部"
+  if ($("#ezon")) $("#ezon").onchange = (e) => busy(null, async () => {
+    const on = e.target.checked;
+    await api("/api/settings", { method: "PUT", body: collect() });
+    e.target.closest("label").querySelector(".label-text").textContent = on ? "已启用" : "已关闭";
+    e.target.closest("label").querySelector(".label-text").classList.toggle("text-base-content/50", !on);
+    toast(on ? "萤石监控已启用" : "萤石监控已关闭：机台页改为单栏布局", "success", { id: "ez" });
+  }, "ez");
+  // 通知延时：改数字时同步说明文字
+  if ($("#wndelay")) $("#wndelay").oninput = (e) => { const t = $("#wndelay-txt"); if (t) t.textContent = e.target.value || "15"; };
+  // ===== 天气：地区搜索 / 选择 / 刷新 =====
+  let wPlace = s.weather?.lat ? { name: s.weather.name, lat: s.weather.lat, lon: s.weather.lon } : null;
+  const renderWStat = (st) => {
+    const el = $("#wstat");
+    if (!el) return;
+    if (!st) { el.innerHTML = `<span class="muted text-xs">尚未选择地区。</span>`; return; }
+    const when = st.updated_at ? `更新于 ${fmtAgo(st.updated_at)}` : "";
+    if (st.temp == null) {
+      el.innerHTML = `<div class="flex items-center gap-2 flex-wrap"><span class="font-medium">${esc(st.name || wPlace?.name || "未选择地区")}</span><span class="badge badge-warning badge-xs">${esc(st.error || "还没有气温数据")}</span></div>`;
+      return;
+    }
+    el.innerHTML = `<div class="flex items-center gap-2 flex-wrap">
+      <span class="font-medium">${esc(st.name || wPlace?.name || "")}</span>
+      <span class="text-lg font-bold">${Number(st.temp).toFixed(1)}°C</span>
+      <span class="badge ${st.cold ? "badge-info" : "badge-success"} badge-xs">${st.cold ? `低温模式（<${Number(st.cold_threshold_c ?? 5)}°C）` : "常温模式"}</span>
+      <span class="muted text-xs">${when}</span>
+    </div>
+    <div class="text-xs muted mt-1">${st.cold ? "打印中保持关闭出风净化器，打印结束后开启排气。" : "打印中开启出风净化器，结束后延时关闭。"}</div>`;
+  };
+  const loadWStat = async () => { try { renderWStat(await api("/api/weather")); } catch { /* 静默 */ } };
+  if ($("#wsearch")) $("#wsearch").onclick = (e) => busy(e.currentTarget, async () => {
+    const r = await api("/api/weather/search?q=" + encodeURIComponent($("#wq").value.trim()));
+    const places = r.places || [];
+    $("#wresults").innerHTML = places.length
+      ? `<div class="flex flex-wrap gap-1.5">${places.map((p, i) => `<button type="button" class="btn btn-xs btn-outline gap-1" data-pick="${i}"><span class="font-medium">${esc(p.name)}</span><span class="muted text-[11px]">${esc([p.admin, p.country].filter(Boolean).join(" · "))}</span></button>`).join("")}</div>`
+      : `<p class="muted text-xs">没找到这个地区，换个写法试试（支持中文）。</p>`;
+    $("#wresults").onclick = async (ev) => {
+      const b = ev.target.closest("[data-pick]");
+      if (!b) return;
+      wPlace = places[Number(b.dataset.pick)];
+      $("#wq").value = wPlace.name;
+      $("#wresults").innerHTML = "";
+      await busy(null, async () => {
+        await api("/api/settings", { method: "PUT", body: collect() });
+        const r2 = await api("/api/settings/test/weather", { method: "POST", body: {} });
+        renderWStat({ ...r2, name: wPlace.name });
+        toast(r2.hint || "已更新", "success", { id: "wx" });
+      }, "wx");
+    };
+  }, "wx");
+  if ($("#wsave")) $("#wsave").onclick = (e) => busy(e.currentTarget, async () => {
+    await api("/api/settings", { method: "PUT", body: collect() });
+    toast("天气设置已保存", "success", { id: "wx" });
+    loadWStat();
+  }, "wx");
+  if ($("#wtest")) $("#wtest").onclick = (e) => busy(e.currentTarget, async () => {
+    await api("/api/settings", { method: "PUT", body: collect() });
+    const r = await api("/api/settings/test/weather", { method: "POST", body: {} });
+    renderWStat({ ...r, name: wPlace?.name || s.weather?.name });
+    toast(r.hint || "已更新", "success", { id: "wx" });
+  }, "wx");
+  renderWStat(null);
+  loadWStat();
 }
 
 async function viewSpools() {

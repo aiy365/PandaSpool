@@ -281,6 +281,8 @@ func (c *Client) Status() map[string]any {
 		"region":         c.region,
 		"devices_cached": len(c.devices),
 		"devices_at":     devicesAt,
+		"ws_connected":   c.ws.connected(),
+		"ws_down_sec":    c.ws.downSeconds(),
 	}
 }
 

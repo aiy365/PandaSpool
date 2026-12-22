@@ -11,12 +11,16 @@ import (
 )
 
 // tickNotifications 每 10 秒巡检一次。现在只保留一个自动提醒：
-// 打印结束 10 分钟后的"已完成"通知（每条任务只发一次）。
+// 打印结束 N 分钟（设置页可改，默认 15）后的"已完成"通知（每条任务只发一次）。
 // 首层提醒与图片抓拍都已下线。
 func (s *Server) tickNotifications() {
 	cfg := s.st.LoadSettings()
 	if cfg.Automations.WeComCorpID == "" || cfg.Automations.WeComSecret == "" {
 		return
+	}
+	delay := cfg.Automations.NotifyDelayMinutes
+	if delay <= 0 {
+		delay = 15
 	}
 
 	st := s.bambu.Status()
@@ -25,11 +29,11 @@ func (s *Server) tickNotifications() {
 		endedAt, _ = time.Parse(time.RFC3339, endStr)
 	}
 
-	if endedAt.IsZero() || time.Since(endedAt) <= 10*time.Minute || s.notifiedPrintEnd.Equal(endedAt) {
+	if endedAt.IsZero() || time.Since(endedAt) <= time.Duration(delay)*time.Minute || s.notifiedPrintEnd.Equal(endedAt) {
 		return
 	}
 	s.notifiedPrintEnd = endedAt
-	go s.sendWebhookNotification("✅ 打印任务 - 已完成 10 分钟", st)
+	go s.sendWebhookNotification(fmt.Sprintf("✅ 打印任务 - 已完成 %d 分钟", delay), st)
 }
 
 // sendWebhookNotification 发企业微信应用消息（textcard，无配图）。

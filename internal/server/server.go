@@ -24,6 +24,7 @@ import (
 	"pandaspool/internal/ewelink"
 	"pandaspool/internal/ezviz"
 	"pandaspool/internal/store"
+	"pandaspool/internal/weather"
 	"pandaspool/web"
 )
 
@@ -34,6 +35,7 @@ type Server struct {
 	bambu  *bambu.Client
 	ew     *ewelink.Client
 	ez     *ezviz.Client
+	wx     *weather.Client
 	mu     sync.Mutex
 	lastOn map[string]bool
 	// 自动化下发失败后的退避：ref → 下一次允许尝试的时间 / 连续失败次数
@@ -67,7 +69,7 @@ func New(dataDir, listen string) (*Server, error) {
 	cs.Options = &sessions.Options{Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: 14 * 24 * 3600}
 	s := &Server{
 		st: st, sess: cs,
-		bambu: bambu.New(), ew: ewelink.New(), ez: ezviz.New(),
+		bambu: bambu.New(), ew: ewelink.New(), ez: ezviz.New(), wx: weather.New(),
 		lastOn: map[string]bool{}, nextTry: map[string]time.Time{}, switchFails: map[string]int{},
 	}
 	if val, err := st.GetMeta("last_loaded_filament"); err == nil && val != "" {
@@ -132,6 +134,9 @@ func New(dataDir, listen string) (*Server, error) {
 	mux.HandleFunc("/api/settings/test/ewelink", s.auth(s.testEWeLink))
 	mux.HandleFunc("/api/settings/ewelink/token", s.auth(s.ewelinkToken))
 	mux.HandleFunc("/api/settings/test/ezviz", s.auth(s.testEzviz))
+	mux.HandleFunc("/api/settings/test/weather", s.auth(s.weatherTest))
+	mux.HandleFunc("/api/weather", s.auth(s.weatherStatus))
+	mux.HandleFunc("/api/weather/search", s.auth(s.weatherSearch))
 	mux.HandleFunc("/api/settings/test/wecom", s.auth(s.testWeCom))
 	mux.HandleFunc("/api/ewelink/devices", s.auth(s.ewDevices))
 	mux.HandleFunc("/api/ewelink/status", s.auth(s.ewStatus))
@@ -399,6 +404,13 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
 	drafts, _ := s.st.GovernanceCounts()
 	out["drafts"] = drafts
 	out["inbox"] = s.st.InboxPendingCount("")
+	cfg := s.st.LoadSettings()
+	out["timings"] = map[string]any{
+		"print_boost_minutes":  cfg.Automations.PrintBoostMinutes,
+		"cold_boost_minutes":   cfg.Automations.ColdBoostMinutes,
+		"notify_delay_minutes": cfg.Automations.NotifyDelayMinutes,
+	}
+	out["weather"] = s.wx.Status()
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(out)
 }
@@ -606,6 +618,56 @@ func (s *Server) ewSwitch(w http.ResponseWriter, r *http.Request) {
 }
 
 // ---- 萤石 ----
+
+// ---- 天气（Open-Meteo，免密钥）----
+
+// weatherStatus 给设置页与机台页：当前地区、气温、低温阈值与模式。
+func (s *Server) weatherStatus(w http.ResponseWriter, r *http.Request) {
+	cfg := s.st.LoadSettings()
+	out := s.wx.Status()
+	out["ok"] = true
+	out["cold_threshold_c"] = cfg.Weather.ColdThresholdC
+	if temp, _, err := s.wx.Current(); err == nil {
+		out["temp"] = temp
+		out["cold"] = temp < cfg.Weather.ColdThresholdC
+	} else {
+		out["cold"] = false
+		if out["error"] == "" {
+			out["error"] = err.Error()
+		}
+	}
+	json.NewEncoder(w).Encode(out)
+}
+
+// weatherSearch 地区搜索（中文名可用），结果让用户点选后保存经纬度。
+func (s *Server) weatherSearch(w http.ResponseWriter, r *http.Request) {
+	places, err := weather.Search(r.URL.Query().Get("q"))
+	if err != nil {
+		writeJSONErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	json.NewEncoder(w).Encode(map[string]any{"ok": true, "places": places})
+}
+
+// weatherTest 设置页"刷新气温"：跳过缓存拉一次。
+func (s *Server) weatherTest(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	cfg := s.st.LoadSettings()
+	s.wx.Configure(weather.Place{Name: cfg.Weather.Name, Lat: cfg.Weather.Lat, Lon: cfg.Weather.Lon})
+	temp, at, err := s.wx.Refresh()
+	if err != nil {
+		writeJSONErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	json.NewEncoder(w).Encode(map[string]any{
+		"ok": true, "temp": temp, "updated_at": at.Unix(), "name": cfg.Weather.Name,
+		"cold": temp < cfg.Weather.ColdThresholdC, "cold_threshold_c": cfg.Weather.ColdThresholdC,
+		"hint": fmt.Sprintf("%s 当前 %.1f°C（%s）", cfg.Weather.Name, temp, map[bool]string{true: "低温模式", false: "常温模式"}[temp < cfg.Weather.ColdThresholdC]),
+	})
+}
 
 func (s *Server) testEzviz(w http.ResponseWriter, r *http.Request) {
 	token, err := s.ez.AccessToken()
@@ -1243,6 +1305,7 @@ func (s *Server) machine(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ezStatus := s.ez.Status()
+	ezStatus["enabled"] = cfg.Ezviz.Enabled
 	ezStatus["rotation"] = cfg.Ezviz.Rotation
 	ezStatus["crop"] = cfg.Ezviz.Crop
 	w.Header().Set("Content-Type", "application/json")
@@ -1256,7 +1319,35 @@ func (s *Server) machine(w http.ResponseWriter, r *http.Request) {
 		"ezviz":       ezStatus,
 		"actuators":   actuators,
 		"ewelink":     ewStatus,
+		"weather":     s.weatherInfo(cfg),
+		"timings": map[string]any{
+			"print_boost_minutes":  cfg.Automations.PrintBoostMinutes,
+			"cold_boost_minutes":   cfg.Automations.ColdBoostMinutes,
+			"notify_delay_minutes": cfg.Automations.NotifyDelayMinutes,
+		},
 	})
+}
+
+// weatherInfo 给机台页 / 自动化用的天气摘要：气温、是否低温模式、模式说明。
+func (s *Server) weatherInfo(cfg store.Settings) map[string]any {
+	out := s.wx.Status()
+	out["cold_threshold_c"] = cfg.Weather.ColdThresholdC
+	temp, _, err := s.wx.Current()
+	if err != nil {
+		out["cold"] = false
+		if out["error"] == "" {
+			out["error"] = err.Error()
+		}
+		return out
+	}
+	out["temp"] = temp
+	out["cold"] = temp < cfg.Weather.ColdThresholdC
+	if out["cold"] == true {
+		out["mode"] = fmt.Sprintf("室外 %.1f°C · 低温模式：打印中关闭，打印结束后开 %d 分钟", temp, cfg.Automations.ColdBoostMinutes)
+	} else {
+		out["mode"] = fmt.Sprintf("室外 %.1f°C · 常温模式：打印中开启，结束后延时 %d 分钟", temp, cfg.Automations.PrintBoostMinutes)
+	}
+	return out
 }
 
 // writeJSONErr 用非 200 状态回 JSON 错误，前端 api() 会把 error 文案直接抛出来。
@@ -1363,6 +1454,10 @@ func (s *Server) cameraA1(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) camera(w http.ResponseWriter, r *http.Request) {
 	cfg := s.st.LoadSettings()
+	if !cfg.Ezviz.Enabled {
+		writeJSONErr(w, http.StatusBadRequest, "萤石监控已在设置里关闭")
+		return
+	}
 	channel := cfg.Ezviz.Channel
 	if channel == "" {
 		channel = "1"
@@ -1763,6 +1858,7 @@ func (s *Server) applyIntegrations() {
 		TokenIssuedAt: cfg.EWeLink.TokenIssuedAt,
 	})
 	s.ez.Configure(cfg.Ezviz.AppKey, cfg.Ezviz.AppSecret)
+	s.wx.Configure(weather.Place{Name: cfg.Weather.Name, Lat: cfg.Weather.Lat, Lon: cfg.Weather.Lon})
 	s.ez.SetSeed(cfg.Ezviz.AccessToken, time.UnixMilli(cfg.Ezviz.TokenExpireAt))
 }
 
@@ -1815,12 +1911,19 @@ func (s *Server) automate() {
 		cfg := s.st.LoadSettings()
 		ew := cfg.EWeLink
 		if ref := ew.RoleRef("box_print"); ref != "" {
-			// 仓内打印加强：有人在打印间立即开启（LD2410C 真值，开关默认开）；
-			// 没人时看打印状态——打印中或打印后加强窗口内维持，冷却结束关闭。
-			on := cfg.Automations.PrintBoostMinutes > 0 && s.bambu.PrintingOrBoost(cfg.Automations.PrintBoostMinutes)
-			if cfg.Automations.RoomOnPresence {
-				if p, ok := s.latestPresence(30 * time.Minute); ok && p {
-					on = true
+			on := false
+			if cold, ok := s.weatherInfo(cfg)["cold"].(bool); ok && cold {
+				// 低温模式（室外气温低于阈值）：打印中保持关闭（别把室内暖气抽走），
+				// 打印结束后开 cold_boost_minutes 把废气排掉
+				on = cfg.Automations.ColdBoostMinutes > 0 && s.bambu.FinishedWithin(cfg.Automations.ColdBoostMinutes)
+			} else {
+				// 仓内打印加强：有人在打印间立即开启（LD2410C 真值，开关默认开）；
+				// 没人时看打印状态——打印中或打印后加强窗口内维持，冷却结束关闭。
+				on = cfg.Automations.PrintBoostMinutes > 0 && s.bambu.PrintingOrBoost(cfg.Automations.PrintBoostMinutes)
+				if cfg.Automations.RoomOnPresence {
+					if p, ok := s.latestPresence(30 * time.Minute); ok && p {
+						on = true
+					}
 				}
 			}
 			s.switchOnce(cfg, ref, on)

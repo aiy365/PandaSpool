@@ -184,6 +184,7 @@ type Settings struct {
 	} `json:"bambu"`
 	EWeLink EWeLinkSettings `json:"ewelink"`
 	Ezviz   struct {
+		Enabled       bool   `json:"enabled"`
 		AppKey        string `json:"app_key"`
 		AppSecret     string `json:"app_secret"`
 		DeviceSerial  string `json:"device_serial"`
@@ -207,21 +208,31 @@ type Settings struct {
 	Desk struct {
 		Token string `json:"token"`
 	} `json:"desk"`
+	Weather struct {
+		Name           string  `json:"name"`
+		Lat            float64 `json:"lat"`
+		Lon            float64 `json:"lon"`
+		ColdThresholdC float64 `json:"cold_threshold_c"` // 室外低于此温度进入低温模式
+	} `json:"weather"`
 	Automations struct {
 		BoxAlwaysOn       bool `json:"box_always_on"`
 		PrintBoostMinutes int  `json:"print_boost_minutes"`
 		RoomOnPresence    bool `json:"room_on_presence"`
 		// 自动化与手动操作冲突时，手动改完多少分钟内自动化不接管（0 = 自动化永远赢）
-		ManualOverrideMinutes int    `json:"manual_override_minutes"`
-		LarkWebhook           string `json:"lark_webhook"`
-		PushPlusToken         string `json:"pushplus_token"`
-		WxPusherAppToken      string `json:"wxpusher_app_token"`
-		WxPusherUID           string `json:"wxpusher_uid"`
-		WeComCorpID           string `json:"wecom_corpid"`
-		WeComSecret           string `json:"wecom_secret"`
-		WeComAgentID          string `json:"wecom_agentid"`
-		WeComAESKey           string `json:"wecom_aeskey"`
-		WeComToUser           string `json:"wecom_touser"`
+		ManualOverrideMinutes int `json:"manual_override_minutes"`
+		// 低温模式：打印中关闭出风净化，打印结束后开这么多分钟排气
+		ColdBoostMinutes int `json:"cold_boost_minutes"`
+		// 打印完成多少分钟后推企业微信
+		NotifyDelayMinutes int    `json:"notify_delay_minutes"`
+		LarkWebhook        string `json:"lark_webhook"`
+		PushPlusToken      string `json:"pushplus_token"`
+		WxPusherAppToken   string `json:"wxpusher_app_token"`
+		WxPusherUID        string `json:"wxpusher_uid"`
+		WeComCorpID        string `json:"wecom_corpid"`
+		WeComSecret        string `json:"wecom_secret"`
+		WeComAgentID       string `json:"wecom_agentid"`
+		WeComAESKey        string `json:"wecom_aeskey"`
+		WeComToUser        string `json:"wecom_touser"`
 	} `json:"automations"`
 }
 
@@ -231,10 +242,14 @@ func DefaultSettings() Settings {
 	s.Bambu.Region = "cn"
 	s.EWeLink.Region = "cn"
 	s.Ezviz.Channel = "1"
+	s.Ezviz.Enabled = true
 	s.Automations.BoxAlwaysOn = true
 	s.Automations.PrintBoostMinutes = 10
 	s.Automations.RoomOnPresence = true
 	s.Automations.ManualOverrideMinutes = 30
+	s.Automations.ColdBoostMinutes = 20
+	s.Automations.NotifyDelayMinutes = 15
+	s.Weather.ColdThresholdC = 5
 	return s
 }
 
@@ -449,6 +464,21 @@ func (s *Store) SaveSettings(in Settings) error {
 	}
 	if in.AI.APIKey == "" || in.AI.APIKey == "********" {
 		in.AI.APIKey = cur.AI.APIKey
+	}
+	if in.Automations.NotifyDelayMinutes <= 0 {
+		in.Automations.NotifyDelayMinutes = cur.Automations.NotifyDelayMinutes
+	}
+	if in.Automations.NotifyDelayMinutes <= 0 {
+		in.Automations.NotifyDelayMinutes = 15
+	}
+	if in.Automations.ColdBoostMinutes <= 0 {
+		in.Automations.ColdBoostMinutes = cur.Automations.ColdBoostMinutes
+	}
+	if in.Automations.ColdBoostMinutes <= 0 {
+		in.Automations.ColdBoostMinutes = 20
+	}
+	if in.Weather.ColdThresholdC == 0 && cur.Weather.ColdThresholdC != 0 {
+		in.Weather.ColdThresholdC = cur.Weather.ColdThresholdC
 	}
 	b, err := json.Marshal(in)
 	if err != nil {
