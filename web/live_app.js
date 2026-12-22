@@ -2171,6 +2171,7 @@ async function viewMachine() {
       <!-- 左栏：机台全部信息卡 -->
       <div class="mach-main-col">
       <div id="mach-top-card"></div>
+      <div id="mach-ew-alert"></div>
 
       <!-- 中层双栏：智能插座联动 + 空气探头 -->
       <!-- 左栏中部：空气探头 + 插座联动（左栏较窄，上下堆叠保证磁贴不挤） -->
@@ -2194,11 +2195,7 @@ async function viewMachine() {
             </h2>
             <span class="badge badge-ghost badge-sm text-xs">易微联通道</span>
           </div>
-          <div class="space-y-1">
-            ${swRow("仓内·常开空气净化器", "box_always", "🌀")}
-            ${swRow("仓内·备用空气净化器", "box_print", "🚀")}
-            ${swRow("仓外·空气净化器", "room", "👤")}
-          </div>
+          <div class="space-y-1" id="mach-acts"></div>
         `)}
       </div>
 
@@ -2209,9 +2206,7 @@ async function viewMachine() {
               </h2>
               <span class="badge badge-ghost badge-sm text-xs">机箱照明</span>
             </div>
-            <div class="py-1">
-              ${swRow("机箱顶部补光灯", "light", "💡")}
-            </div>
+            <div class="py-1" id="mach-light"></div>
             <!-- 增加设备控制与链路遥测密度，去除空洞感 -->
             <div class="p-3 bg-base-200/50 rounded-xl border border-base-300/60 text-xs space-y-2 mt-2">
               <div class="font-semibold text-base-content flex items-center justify-between">
@@ -2239,6 +2234,21 @@ async function viewMachine() {
     </div>`;
 
     $("#mach").onchange = async (e) => {
+      const act = e.target.closest("[data-act]");
+      if (act) {
+        const on = act.checked;
+        act.disabled = true;
+        try {
+          await api("/api/actuators/" + encodeURIComponent(act.dataset.act), { method: "POST", body: { on } });
+          toast(on ? "已开（服务端回执成功）" : "已关（服务端回执成功）", "success", { id: "mach" });
+        } catch (ex) {
+          toast(ex.message, "error", { id: "mach" });
+          act.checked = !on;
+        } finally {
+          act.disabled = false;
+        }
+        return;
+      }
       const t = e.target.closest("[data-t]");
       if (!t) return;
       const role = t.dataset.t;
@@ -2264,7 +2274,49 @@ async function viewMachine() {
     ensureShell();
     const b = d.bambu || {};
     const air = d.air || {};
-    
+
+    // 易微联执行器：按设置页的执行器表渲染；状态来自实时连接推送
+    const EW_ROLES = { light: "补光灯", box_always: "仓内·常开净化器", box_print: "仓内·备用净化器", room: "仓外·净化器" };
+    const acts = Array.isArray(d.actuators) ? d.actuators : [];
+    const actRow = (a) => {
+      const st = a.unbound ? '<span class="badge badge-warning badge-xs">未绑定</span>'
+        : a.missing ? `<span class="badge badge-warning badge-xs">${d.ewelink?.logged_in ? "账号里找不到" : "未登录"}</span>`
+        : a.online ? `<span class="badge ${a.on ? "badge-primary" : "badge-ghost"} badge-xs">${a.on ? "开" : "关"}</span>`
+        : '<span class="badge badge-error badge-outline badge-xs">离线</span>';
+      const role = a.role ? `<span class="badge badge-ghost badge-xs">${esc(EW_ROLES[a.role] || a.role)}</span>` : "";
+      return `<div class="form-control mb-1.5 p-2 rounded-lg bg-base-200/40 border border-base-300">
+        <label class="label cursor-pointer p-0 w-full flex justify-between items-center gap-2">
+          <span class="label-text text-sm font-medium flex items-center gap-1.5 flex-wrap"><span>${esc(a.icon || "🔌")}</span><span>${esc(a.name)}</span>${role}${st}</span>
+          <input type="checkbox" class="toggle toggle-primary toggle-sm" data-act="${esc(a.id)}" ${a.on ? "checked" : ""} ${a.unbound || a.missing ? "disabled" : ""}>
+        </label>
+      </div>`;
+    };
+    const actsBox = document.getElementById("mach-acts");
+    if (actsBox) {
+      const rows = acts.filter((a) => a.role !== "light");
+      actsBox.innerHTML = rows.length ? rows.map(actRow).join("")
+        : '<p class="muted text-xs">还没有执行器。到 <a href="#/settings" class="link link-hover">设置 → 易微联</a> 里绑定设备和通道。</p>';
+    }
+    const lightBox = document.getElementById("mach-light");
+    if (lightBox) {
+      const light = acts.filter((a) => a.role === "light");
+      lightBox.innerHTML = light.length ? light.map(actRow).join("")
+        : '<p class="muted text-xs">补光灯还没绑定：到 <a href="#/settings" class="link link-hover">设置 → 易微联</a> 新增一个角色为「补光灯」的执行器。</p>';
+    }
+    const alertBox = document.getElementById("mach-ew-alert");
+    if (alertBox) {
+      const ew = d.ewelink || {};
+      let html = "";
+      if (ew.configured && ew.error) {
+        html = `<div role="alert" class="alert alert-error mb-4 text-sm"><span>⚠️ 易微联：${esc(ew.error)}</span><a href="#/settings" class="btn btn-xs btn-outline ml-auto shrink-0">去处理</a></div>`;
+      } else if (ew.configured && !ew.logged_in) {
+        html = `<div role="alert" class="alert alert-warning mb-4 text-sm"><span>易微联还没有可用令牌，插座开关不会动。</span><a href="#/settings" class="btn btn-xs btn-outline ml-auto shrink-0">去登录</a></div>`;
+      } else if (ew.logged_in && !ew.ws_connected) {
+        html = `<div role="alert" class="alert alert-info mb-4 text-xs"><span>易微联实时连接未建立，状态可能不是最新（会自动重连）。</span></div>`;
+      }
+      alertBox.innerHTML = html;
+    }
+
     if (document.querySelector("[data-t]")) {
       const qs = (sel) => document.querySelector(sel);
       qs("[data-t='light']") && (qs("[data-t='light']").checked = !!air.light);
@@ -4367,14 +4419,16 @@ async function viewSettings(me) {
       <h2 class="card-title text-base font-bold flex items-center gap-1.5 mb-1">
         <span>🔌</span> 易微联智能插座 (eWeLink)
       </h2>
-      <p class="muted text-xs mb-2">补光灯、净化器等云插座的控制通道，手机 App 不受影响。填 App 同一套账号登录，设备列表里点选绑定，免手抄 ID。</p>
+      <p class="muted text-xs mb-2">补光灯、净化器等云插座的控制通道，手机 App 不受影响。状态靠实时连接秒级同步；令牌到期自动续期，不用每月重登。</p>
+      <div id="ewstat" class="mb-3"></div>
       <div class="row cols-2">
         ${field("地区（中国填 cn）", inputEl("er", `value="${esc(s.ewelink.region)}"`))}
         ${field("手机或邮箱", inputEl("ea", `value="${esc(s.ewelink.account)}" placeholder="138xxxx 或邮箱"`))}
         ${field("密码", inputEl("ep", `type="password" placeholder="已保存则留空"`))}
         ${field("打印后加强分钟", inputEl("emin", `type="number" value="${s.automations.print_boost_minutes}"`))}
+        ${field("手动改完后自动化让路（分钟，0 = 不让）", inputEl("emin2", `type="number" value="${s.automations.manual_override_minutes ?? 30}"`))}
+        ${field("或粘贴 Access Token（没密码时用）", inputEl("etok", `type="password" placeholder="从 web.ewelink.cc 复制 Bearer 后面那段"`))}
       </div>
-      ${field("或粘贴 Access Token（账号密码 407 时用）", inputEl("etok", `type="password" placeholder="从 web.ewelink.cc 复制 Bearer 后面那段"`))}
       <div class="collapse collapse-arrow bg-base-200 border border-base-300 my-2">
         <input type="checkbox" />
         <div class="collapse-title text-xs font-semibold">高级：自备 APPID（一般必须留空）</div>
@@ -4387,17 +4441,37 @@ async function viewSettings(me) {
         </div>
       </div>
       <div class="card-actions flex-wrap mt-2">
-        <button class="btn btn-primary btn-sm" id="te">登录并拉取设备</button>
+        <button class="btn btn-primary btn-sm" id="te">连接并拉取设备</button>
         <button class="btn btn-ghost btn-sm" id="ewsave">只保存账号</button>
         <button class="btn btn-ghost btn-outline btn-sm" id="ewtok">用 Token 登录（备用）</button>
       </div>
-      <div class="bind-summary" id="ebound">
-        ${bindRow("补光灯", "el", s.ewelink.light)}
-        ${bindRow("仓内·常开空气净化器", "eba", s.ewelink.box_always)}
-        ${bindRow("仓内·备用空气净化器", "ebp", s.ewelink.box_print)}
-        ${bindRow("仓外·空气净化器", "ero", s.ewelink.room)}
+      <div class="flex items-center justify-between border-b border-base-300/60 pb-2 mt-4 mb-2">
+        <span class="font-bold text-sm">执行器 <span class="muted text-xs font-normal">（名字 + 角色 + 绑定通道，机台页按这张表显示）</span></span>
+        <button class="btn btn-xs btn-outline" id="ewact-new">＋ 新增执行器</button>
+      </div>
+      <div id="ewacts"></div>
+      <div class="flex items-center justify-between border-b border-base-300/60 pb-2 mt-4 mb-2">
+        <span class="font-bold text-sm">账号下的设备 / 通道</span>
+        <button class="btn btn-xs btn-ghost" id="ewrefresh">刷新列表</button>
       </div>
       <div id="elist"></div>
+      <dialog id="ewpick" class="modal">
+        <div class="modal-box max-w-lg">
+          <h3 class="font-bold text-base mb-3" id="ewpick-title">新增执行器</h3>
+          <div class="row cols-2">
+            ${field("名字", inputEl("ewpick-name", `placeholder="例如：仓内·常开净化器"`))}
+            ${field("图标（一个 emoji）", inputEl("ewpick-icon", `value="🔌"`))}
+          </div>
+          ${field("角色（自动化按角色找通道）", selectEl("ewpick-role", `<option value="">仅手动</option>` + Object.entries({ light: "补光灯", box_always: "仓内·常开净化器", box_print: "仓内·备用净化器", room: "仓外·净化器（有人感应）" }).map(([k, l]) => `<option value="${k}">${l}</option>`).join("")))}
+          <div class="label py-1"><span class="label-text">绑定到哪个通道</span></div>
+          <div id="ewpick-chans" class="max-h-60 overflow-y-auto border border-base-300 rounded-lg p-2 space-y-1 text-sm"></div>
+          <div class="modal-action">
+            <button type="button" class="btn btn-ghost" id="ewpick-cancel">取消</button>
+            <button type="button" class="btn btn-primary" id="ewpick-ok">保存</button>
+          </div>
+        </div>
+        <form method="dialog" class="modal-backdrop"><button>close</button></form>
+      </dialog>
     `, "setcat-ewelink")}
     ${card(`
       <h2 class="card-title text-base font-bold flex items-center gap-1.5 mb-1">
@@ -4465,7 +4539,7 @@ async function viewSettings(me) {
     site: { title: $("#st").value },
     bambu: { region: $("#br").value, account: $("#ba").value, password: $("#bp").value, printer_sn: $("#bsn").value, lan_host: $("#blip")?.value || "", lan_code: $("#blcode")?.value || "" },
     ewelink: { region: $("#er").value, account: $("#ea").value, password: $("#ep").value, app_id: $("#eid")?.value || "", app_secret: $("#es")?.value || "",
-      light: $("#el").value, box_always: $("#eba").value, box_print: $("#ebp").value, room: $("#ero").value },
+      actuators: (window.__ewActs || []).map((a) => ({ id: a.id, name: a.name, ref: a.ref, icon: a.icon, role: a.role })) },
     ezviz: { app_key: $("#zk").value, app_secret: $("#zs").value, device_serial: $("#zd").value, channel: $("#zc").value, verify_code: $("#zvc")?.value || "", rotation: $("#zr")?.value || "", crop: `${$("#zc_t")?.value||0},${$("#zc_b")?.value||0},${$("#zc_l")?.value||0},${$("#zc_r")?.value||0}` },
     air: { token: $("#at").value },
     desk: { token: $("#dt")?.value || "" },
@@ -4475,7 +4549,7 @@ async function viewSettings(me) {
       api_key: $("#ai_key")?.value?.trim() || "",
       model: $("#ai_model")?.value?.trim() || "",
     },
-    automations: { box_always_on: true, print_boost_minutes: Number($("#emin").value), room_on_presence: true, wecom_corpid: $("#wcCorp")?.value || "", wecom_secret: $("#wcSec")?.value || "", wecom_agentid: $("#wcAgent")?.value || "", wecom_aeskey: $("#wcAES")?.value || "", wecom_touser: $("#wcTo")?.value || "" },
+    automations: { box_always_on: true, print_boost_minutes: Number($("#emin").value), room_on_presence: true, manual_override_minutes: Number($("#emin2")?.value || 0), wecom_corpid: $("#wcCorp")?.value || "", wecom_secret: $("#wcSec")?.value || "", wecom_agentid: $("#wcAgent")?.value || "", wecom_aeskey: $("#wcAES")?.value || "", wecom_touser: $("#wcTo")?.value || "" },
   });
   if ($("#saveai")) $("#saveai").onclick = (e) => busy(e.currentTarget, async () => {
     await api("/api/settings", { method: "PUT", body: collect() });
@@ -4556,27 +4630,94 @@ async function viewSettings(me) {
     const d = describeStatus(await api("/api/settings/bambu/token", { method: "POST", body: { access_token: $("#btok").value } }));
     toast(d.t, d.k, { id: "bambu" });
   }, "bambu");
-  const renderDevices = (devs) => {
-    const roles = [
-      ["light", "补光"],
-      ["box_always", "仓内·常开净化器"],
-      ["box_print", "仓内·备用净化器"],
-      ["room", "仓外·净化器"],
-    ];
-    const bound = { light: $("#el").value, box_always: $("#eba").value, box_print: $("#ebp").value, room: $("#ero").value };
-    if (!devs || !devs.length) {
-      $("#elist").innerHTML = `<p class="muted">账号下没有设备。先在手机易微联 App 里配网，再点登录。</p>`;
+  // ===== 易微联：状态卡 / 执行器表 / 设备列表 =====
+  const EW_ROLES = { light: "补光灯", box_always: "仓内·常开净化器", box_print: "仓内·备用净化器", room: "仓外·净化器（有人感应）" };
+  let ewActs = Array.isArray(s.ewelink.actuators) ? s.ewelink.actuators.map((a) => ({ ...a })) : [];
+  let ewDevs = [];
+  let ewSt = null;
+  let ewPickIdx = -1;
+  const devByRef = (ref) => ewDevs.find((d) => d.id === ref);
+  const fmtAgo = (ts) => {
+    if (!ts) return "—";
+    const m = Math.round((Date.now() / 1000 - ts) / 60);
+    if (m < 1) return "刚刚";
+    if (m < 60) return m + " 分钟前";
+    const h = Math.round(m / 60);
+    return h < 48 ? h + " 小时前" : Math.round(h / 24) + " 天前";
+  };
+  const renderEwStatus = () => {
+    const el = $("#ewstat");
+    if (!el || !ewSt) return;
+    const badges = [];
+    if (!ewSt.configured) badges.push(`<span class="badge badge-warning badge-sm">未配置</span>`);
+    else if (!ewSt.logged_in) badges.push(`<span class="badge badge-error badge-sm">未登录</span>`);
+    else {
+      badges.push(`<span class="badge badge-success badge-sm">已登录</span>`);
+      const d = ewSt.token_age_days;
+      badges.push(`<span class="badge badge-ghost badge-sm">令牌 ${d >= 0 ? Math.floor(d) + " 天" : "年龄未知"} · 满 20 天自动续期</span>`);
+    }
+    badges.push(ewSt.ws_connected
+      ? `<span class="badge badge-success badge-sm">实时连接已建立</span>`
+      : `<span class="badge badge-ghost badge-sm">实时连接未建立</span>`);
+    if (ewSt.has_refresh) badges.push(`<span class="badge badge-ghost badge-sm">有续期令牌</span>`);
+    if (ewSt.last_ok_at) badges.push(`<span class="muted text-xs">最近成功 ${fmtAgo(ewSt.last_ok_at)}</span>`);
+    let err = "";
+    if (ewSt.error) err = `<div role="alert" class="alert alert-error py-2 px-3 mt-2 text-xs"><span>${esc(ewSt.error)}</span></div>`;
+    else if (ewSt.configured && !ewSt.logged_in) err = `<div role="alert" class="alert alert-warning py-2 px-3 mt-2 text-xs"><span>还没有可用令牌：点「连接并拉取设备」。</span></div>`;
+    el.innerHTML = `<div class="flex flex-wrap gap-1.5 items-center">${badges.join("")}</div>${err}`;
+  };
+  const loadEwStatus = async () => {
+    try { ewSt = await api("/api/ewelink/status"); renderEwStatus(); } catch { /* 静默：状态卡只是辅助 */ }
+  };
+  const renderActs = () => {
+    const el = $("#ewacts");
+    if (!el) return;
+    if (!ewActs.length) {
+      el.innerHTML = `<p class="muted text-xs">还没有执行器。下面设备列表里选「➕ 新建执行器绑这个通道」，或点右上角「新增执行器」。</p>`;
       return;
     }
-    $("#elist").innerHTML = `<div class="overflow-x-auto"><table class="table table-zebra">
-      <thead><tr><th>设备 / 通道</th><th>状态</th><th>绑到哪一路</th><th>试一下</th></tr></thead>
-      <tbody>${devs.map((d) => {
+    el.innerHTML = `<div class="space-y-1.5">${ewActs.map((a, i) => {
+      const d = a.ref ? devByRef(a.ref) : null;
+      const st = !a.ref ? `<span class="badge badge-warning badge-xs">未绑定</span>`
+        : !d ? `<span class="badge badge-warning badge-xs">${ewSt?.logged_in ? "账号里找不到" : "未登录"}</span>`
+        : d.online ? `<span class="badge badge-success badge-xs">在线</span><span class="badge ${d.on ? "badge-primary" : "badge-ghost"} badge-xs">${d.on === null || d.on === undefined ? "—" : d.on ? "开" : "关"}</span>`
+        : `<span class="badge badge-error badge-outline badge-xs">离线</span>`;
+      const bound = a.ref ? `${d ? `<span class="text-xs">${esc(d.name)}</span> ` : ""}<code class="text-[11px] opacity-70">${esc(a.ref)}</code>` : `<span class="muted text-xs">点「编辑」选通道</span>`;
+      return `<div class="flex items-center gap-2 p-2 rounded-lg bg-base-200/40 border border-base-300">
+        <div class="min-w-0 flex-1">
+          <div class="flex items-center gap-1.5 flex-wrap"><span>${esc(a.icon || "🔌")}</span><span class="font-medium text-sm">${esc(a.name)}</span>
+            <span class="badge badge-ghost badge-xs">${a.role ? esc(EW_ROLES[a.role] || a.role) : "仅手动"}</span>${st}</div>
+          <div class="text-xs mt-0.5 truncate">${bound}</div>
+        </div>
+        <div class="flex items-center gap-1 shrink-0">
+          <span class="join">
+            <button type="button" class="btn btn-xs join-item btn-primary" data-sw="${esc(a.ref)}" data-on="1" ${a.ref ? "" : "disabled"}>试开</button>
+            <button type="button" class="btn btn-xs join-item btn-ghost" data-sw="${esc(a.ref)}" data-on="0" ${a.ref ? "" : "disabled"}>试关</button>
+          </span>
+          <button type="button" class="btn btn-xs btn-ghost" data-edit="${i}">编辑</button>
+          <button type="button" class="btn btn-xs btn-ghost text-error" data-del="${i}">删</button>
+        </div>
+      </div>`;
+    }).join("")}</div>`;
+  };
+  const renderDevices = () => {
+    const el = $("#elist");
+    if (!el) return;
+    if (!ewDevs.length) {
+      el.innerHTML = `<p class="muted text-xs">${ewSt?.logged_in ? "账号下没有设备。先在手机易微联 App 里配网，再点「刷新列表」。" : "登录后这里列出账号下的设备和通道。"}</p>`;
+      return;
+    }
+    el.innerHTML = `<div class="overflow-x-auto"><table class="table table-zebra table-sm">
+      <thead><tr><th>设备 / 通道</th><th>状态</th><th>绑到哪个执行器</th><th>试一下</th></tr></thead>
+      <tbody>${ewDevs.map((d) => {
         const onTxt = d.on === true ? "开" : d.on === false ? "关" : "—";
-        const chips = roles.map(([k, lab]) => `<button type="button" class="btn btn-xs ${bound[k] === d.id ? "btn-success" : "btn-ghost"}" data-bind="${k}" data-id="${esc(d.id)}">${lab}</button>`).join(" ");
+        const opts = [`<option value="">不绑定</option>`]
+          .concat(ewActs.map((a, i) => `<option value="${i}" ${a.ref === d.id ? "selected" : ""}>${esc(a.icon || "🔌")} ${esc(a.name)}</option>`))
+          .concat([`<option value="new">➕ 新建执行器绑这个通道</option>`]);
         return `<tr>
-          <td>${esc(d.name)}<div class="muted"><code>${esc(d.id)}</code>${d.model ? " · " + esc(d.model) : ""}</div></td>
-          <td>${d.online ? '<span class="badge badge-success badge-sm">在线</span>' : '<span class="badge badge-error badge-outline badge-sm">离线</span>'} ${onTxt}</td>
-          <td class="bindbar">${chips}</td>
+          <td>${esc(d.name)}<div class="muted text-[11px]"><code>${esc(d.id)}</code>${d.model ? " · " + esc(d.model) : ""}</div></td>
+          <td>${d.online ? '<span class="badge badge-success badge-xs">在线</span>' : '<span class="badge badge-error badge-outline badge-xs">离线</span>'} <span class="text-xs">${onTxt}</span></td>
+          <td><select class="select select-bordered select-xs max-w-[11rem]" data-assign="${esc(d.id)}">${opts.join("")}</select></td>
           <td><span class="join">
             <button type="button" class="btn btn-xs join-item btn-primary" data-sw="${esc(d.id)}" data-on="1">开</button>
             <button type="button" class="btn btn-xs join-item btn-ghost" data-sw="${esc(d.id)}" data-on="0">关</button>
@@ -4584,62 +4725,131 @@ async function viewSettings(me) {
         </tr>`;
       }).join("")}</tbody></table></div>`;
   };
-  $("#ewsave").onclick = (e) => busy(e.currentTarget, async () => {
+  const saveActs = async () => {
     await api("/api/settings", { method: "PUT", body: collect() });
-    toast("账号已保存", "success", { id: "ew" });
+    const r = await api("/api/settings");
+    ewActs = Array.isArray(r.ewelink?.actuators) ? r.ewelink.actuators.map((a) => ({ ...a })) : [];
+    window.__ewActs = ewActs;
+    renderActs();
+    renderDevices();
+  };
+  const ewSwitch = async (ref, on) => {
+    const r = await api("/api/ewelink/switch", { method: "POST", body: { id: ref, on } });
+    toast(`${on ? "已开" : "已关"}（服务端回执成功，${r.ms ?? "?"} ms）`, "success", { id: "ew" });
+  };
+  const openPick = (idx, preRef) => {
+    ewPickIdx = idx;
+    const a = idx >= 0 ? ewActs[idx] : { name: "", icon: "🔌", role: "", ref: preRef || "" };
+    $("#ewpick-title").textContent = idx >= 0 ? "编辑执行器" : "新增执行器";
+    $("#ewpick-name").value = a.name || "";
+    $("#ewpick-icon").value = a.icon || "🔌";
+    $("#ewpick-role").innerHTML = `<option value="">仅手动</option>` + Object.entries(EW_ROLES).map(([k, l]) => `<option value="${k}" ${a.role === k ? "selected" : ""}>${l}</option>`).join("");
+    const chans = ewDevs.map((d) => `<label class="flex items-center gap-2 cursor-pointer p-1 rounded hover:bg-base-200">
+        <input type="radio" name="ewpick-chan" value="${esc(d.id)}" ${a.ref === d.id ? "checked" : ""} class="radio radio-xs">
+        <span>${esc(d.name)}</span><span class="muted text-[11px]"><code>${esc(d.id)}</code> ${d.online ? "在线" : "离线"}</span>
+      </label>`).join("");
+    $("#ewpick-chans").innerHTML = `<label class="flex items-center gap-2 cursor-pointer p-1 rounded hover:bg-base-200">
+        <input type="radio" name="ewpick-chan" value="" ${!a.ref ? "checked" : ""} class="radio radio-xs"><span class="muted">暂不绑定</span>
+      </label>` + (chans || `<p class="muted text-xs p-1">设备列表是空的：先点「连接并拉取设备」。</p>`);
+    $("#ewpick").showModal();
+  };
+  $("#ewpick-cancel").onclick = () => $("#ewpick").close();
+  $("#ewpick-ok").onclick = (e) => busy(e.currentTarget, async () => {
+    const ref = document.querySelector('input[name="ewpick-chan"]:checked')?.value || "";
+    const name = $("#ewpick-name").value.trim();
+    if (!name) throw new Error("请填名字");
+    // 一个通道只绑一个执行器：先从别的执行器上解绑
+    ewActs.forEach((x) => { if (ref && x.ref === ref) x.ref = ""; });
+    const a = { name, icon: $("#ewpick-icon").value.trim() || "🔌", role: $("#ewpick-role").value, ref };
+    if (ewPickIdx >= 0) ewActs[ewPickIdx] = { ...ewActs[ewPickIdx], ...a };
+    else ewActs.push({ id: "", ...a });
+    window.__ewActs = ewActs;
+    $("#ewpick").close();
+    await saveActs();
+    toast("执行器已保存", "success", { id: "ew" });
   }, "ew");
+  $("#ewact-new").onclick = () => openPick(-1, "");
+  $("#ewacts").onclick = async (e) => {
+    const sw = e.target.closest("[data-sw]"), ed = e.target.closest("[data-edit]"), del = e.target.closest("[data-del]");
+    if (ed) return openPick(Number(ed.dataset.edit));
+    if (del) {
+      const i = Number(del.dataset.del);
+      const a = ewActs[i];
+      const d = document.createElement("dialog");
+      d.id = "ewdelpick";
+      d.className = "modal";
+      d.innerHTML = `<div class="modal-box max-w-sm"><h3 class="font-bold text-base mb-2">删除执行器</h3>
+        <p class="text-sm">确定删除「${esc(a.icon || "🔌")} ${esc(a.name)}」？只是解除绑定，不影响设备本身。</p>
+        <div class="modal-action"><button type="button" class="btn btn-ghost" id="ewdel-no">取消</button><button type="button" class="btn btn-error" id="ewdel-yes">删除</button></div></div>
+        <form method="dialog" class="modal-backdrop"><button>close</button></form>`;
+      document.getElementById("page").appendChild(d);
+      d.showModal();
+      d.querySelector("#ewdel-no").onclick = () => { d.close(); d.remove(); };
+      d.querySelector("#ewdel-yes").onclick = async () => {
+        d.close(); d.remove();
+        ewActs.splice(i, 1);
+        window.__ewActs = ewActs;
+        await busy(null, saveActs, "ew");
+        toast("已删除", "success", { id: "ew" });
+      };
+      return;
+    }
+    if (sw && sw.dataset.sw) await busy(sw, async () => { await ewSwitch(sw.dataset.sw, sw.dataset.on === "1"); }, "ew");
+  };
+  $("#elist").onclick = async (e) => {
+    const sw = e.target.closest("[data-sw]");
+    if (sw) await busy(sw, async () => { await ewSwitch(sw.dataset.sw, sw.dataset.on === "1"); }, "ew");
+  };
+  $("#elist").onchange = async (e) => {
+    const sel = e.target.closest("[data-assign]");
+    if (!sel) return;
+    const ref = sel.dataset.assign, v = sel.value;
+    if (v === "new") return openPick(-1, ref);
+    ewActs.forEach((a) => { if (a.ref === ref) a.ref = ""; });
+    if (v !== "") ewActs[Number(v)].ref = ref;
+    window.__ewActs = ewActs;
+    await busy(null, async () => { await saveActs(); toast("绑定已保存", "success", { id: "ew" }); }, "ew");
+  };
+  $("#ewrefresh").onclick = (e) => busy(e.currentTarget, async () => {
+    const r = await api("/api/ewelink/devices?refresh=1");
+    ewDevs = r.devices || [];
+    ewSt = r.status || ewSt;
+    renderDevices(); renderActs(); renderEwStatus();
+  }, "ew");
+  $("#ewsave").onclick = (e) => busy(e.currentTarget, async () => {
+    await saveActs();
+    toast("账号与绑定已保存", "success", { id: "ew" });
+  }, "ew");
+  const afterConnect = (r, what) => {
+    ewDevs = r.devices || [];
+    ewSt = r.status || ewSt;
+    renderDevices(); renderActs(); renderEwStatus();
+    toast(`${what}成功：拉到 ${ewDevs.length} 个通道。`, "success", { id: "ew" });
+  };
   $("#ewtok").onclick = (e) => busy(e.currentTarget, async () => {
     toast("正在用 token 登录…", "info", { sticky: true, id: "ew" });
     const r = await api("/api/settings/ewelink/token", { method: "POST", body: { access_token: $("#etok").value } });
-    renderDevices(r.devices || []);
-    toast("Token 可用。下面点选绑定即可。", "success", { id: "ew" });
+    afterConnect(r, "Token 登录");
   }, "ew");
   $("#te").onclick = (e) => busy(e.currentTarget, async () => {
-    toast("正在登录易微联…", "info", { sticky: true, id: "ew" });
+    toast("正在连接易微联…", "info", { sticky: true, id: "ew" });
     await api("/api/settings", { method: "PUT", body: collect() });
     const r = await api("/api/settings/test/ewelink", { method: "POST", body: {} });
-    renderDevices(r.devices || []);
-    toast("登录成功。点「仓内·常开空气净化器」这类条目绑定，再点试开/试关。", "success", { id: "ew" });
+    afterConnect(r, "连接");
   }, "ew");
-  $("#elist").onclick = async (e) => {
-    const bind = e.target.closest("[data-bind]");
-    const sw = e.target.closest("[data-sw]");
-    const act = bind || sw;
-    if (!act) return;
-    await busy(act, async () => {
-      if (bind) {
-        const map = { light: "el", box_always: "eba", box_print: "ebp", room: "ero" };
-        const inputId = map[bind.dataset.bind];
-        $("#" + inputId).value = bind.dataset.id;
-        await api("/api/settings", { method: "PUT", body: collect() });
-        const hold = $("#" + inputId).closest(".bindbar") || $("#" + inputId).closest("span");
-        hold.innerHTML = `<input type="hidden" id="${inputId}" value="${esc(bind.dataset.id)}"><code class="text-xs">${esc(bind.dataset.id)}</code>
-          <span class="join">
-            <button type="button" class="btn btn-xs join-item btn-primary" data-sw="${esc(bind.dataset.id)}" data-on="1">试开</button>
-            <button type="button" class="btn btn-xs join-item btn-ghost" data-sw="${esc(bind.dataset.id)}" data-on="0">试关</button>
-          </span>`;
-        toast("已绑定 " + bind.textContent.trim(), "success", { id: "ew" });
-        $("#elist").querySelectorAll("[data-bind='" + bind.dataset.bind + "']").forEach((b) => {
-          const on = b.dataset.id === bind.dataset.id;
-          b.classList.toggle("btn-success", on);
-          b.classList.toggle("btn-ghost", !on);
-        });
-        return;
-      }
-      if (sw) {
-        await api("/api/ewelink/switch", { method: "POST", body: { id: sw.dataset.sw, on: sw.dataset.on === "1" } });
-        toast((sw.dataset.on === "1" ? "已开" : "已关") + "，看设备有没有动", "success", { id: "ew" });
-      }
-    }, "ew");
-  };
-  $("#ebound").onclick = async (e) => {
-    const sw = e.target.closest("[data-sw]");
-    if (!sw) return;
-    await busy(sw, async () => {
-      await api("/api/ewelink/switch", { method: "POST", body: { id: sw.dataset.sw, on: sw.dataset.on === "1" } });
-      toast(sw.dataset.on === "1" ? "已开" : "已关", "success", { id: "ew" });
-    }, "ew");
-  };
+  // 状态卡每 10 秒刷一次（只读内存，不打云端）；离开设置页自动停
+  if (window.__ewStatTimer) clearInterval(window.__ewStatTimer);
+  window.__ewStatTimer = setInterval(() => {
+    if (!$("#ewstat")) { clearInterval(window.__ewStatTimer); window.__ewStatTimer = null; return; }
+    loadEwStatus();
+  }, 10000);
+  window.__ewActs = ewActs;
+  loadEwStatus();
+  api("/api/ewelink/devices").then((r) => {
+    ewDevs = r.devices || [];
+    ewSt = r.status || ewSt;
+    renderDevices(); renderActs(); renderEwStatus();
+  }).catch(() => { renderDevices(); renderActs(); });
   $("#tz").onclick = (e) => busy(e.currentTarget, async () => {
     toast("正在测试萤石…", "info", { sticky: true, id: "ez" });
     await api("/api/settings", { method: "PUT", body: collect() });

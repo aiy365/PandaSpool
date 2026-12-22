@@ -182,29 +182,17 @@ type Settings struct {
 		LanHost     string `json:"lan_host"`
 		LanCode     string `json:"lan_code,omitempty"`
 	} `json:"bambu"`
-	EWeLink struct {
-		Region       string `json:"region"`
-		Account      string `json:"account"`
-		Password     string `json:"password,omitempty"`
-		AppID        string `json:"app_id"`
-		AppSecret    string `json:"app_secret"`
-		AccessToken  string `json:"access_token,omitempty"`
-		RefreshToken string `json:"refresh_token,omitempty"`
-		Light        string `json:"light"`
-		BoxAlways    string `json:"box_always"`
-		BoxPrint     string `json:"box_print"`
-		Room         string `json:"room"`
-	} `json:"ewelink"`
-	Ezviz struct {
-		AppKey       string `json:"app_key"`
-		AppSecret    string `json:"app_secret"`
-		DeviceSerial string `json:"device_serial"`
-		Channel      string `json:"channel"`
-		VerifyCode   string `json:"verify_code"`
-		Rotation     string `json:"rotation"`
-		Crop         string `json:"crop"`
-		AccessToken  string `json:"access_token,omitempty"`
-		TokenExpireAt int64 `json:"token_expire_at,omitempty"`
+	EWeLink EWeLinkSettings `json:"ewelink"`
+	Ezviz   struct {
+		AppKey        string `json:"app_key"`
+		AppSecret     string `json:"app_secret"`
+		DeviceSerial  string `json:"device_serial"`
+		Channel       string `json:"channel"`
+		VerifyCode    string `json:"verify_code"`
+		Rotation      string `json:"rotation"`
+		Crop          string `json:"crop"`
+		AccessToken   string `json:"access_token,omitempty"`
+		TokenExpireAt int64  `json:"token_expire_at,omitempty"`
 	} `json:"ezviz"`
 	Air struct {
 		Token string `json:"token"`
@@ -220,18 +208,20 @@ type Settings struct {
 		Token string `json:"token"`
 	} `json:"desk"`
 	Automations struct {
-		BoxAlwaysOn       bool   `json:"box_always_on"`
-		PrintBoostMinutes int    `json:"print_boost_minutes"`
-		RoomOnPresence    bool   `json:"room_on_presence"`
-		LarkWebhook       string `json:"lark_webhook"`
-		PushPlusToken     string `json:"pushplus_token"`
-		WxPusherAppToken  string `json:"wxpusher_app_token"`
-		WxPusherUID       string `json:"wxpusher_uid"`
-		WeComCorpID       string `json:"wecom_corpid"`
-		WeComSecret       string `json:"wecom_secret"`
-		WeComAgentID      string `json:"wecom_agentid"`
-		WeComAESKey       string `json:"wecom_aeskey"`
-		WeComToUser       string `json:"wecom_touser"`
+		BoxAlwaysOn       bool `json:"box_always_on"`
+		PrintBoostMinutes int  `json:"print_boost_minutes"`
+		RoomOnPresence    bool `json:"room_on_presence"`
+		// 自动化与手动操作冲突时，手动改完多少分钟内自动化不接管（0 = 自动化永远赢）
+		ManualOverrideMinutes int    `json:"manual_override_minutes"`
+		LarkWebhook           string `json:"lark_webhook"`
+		PushPlusToken         string `json:"pushplus_token"`
+		WxPusherAppToken      string `json:"wxpusher_app_token"`
+		WxPusherUID           string `json:"wxpusher_uid"`
+		WeComCorpID           string `json:"wecom_corpid"`
+		WeComSecret           string `json:"wecom_secret"`
+		WeComAgentID          string `json:"wecom_agentid"`
+		WeComAESKey           string `json:"wecom_aeskey"`
+		WeComToUser           string `json:"wecom_touser"`
 	} `json:"automations"`
 }
 
@@ -244,7 +234,111 @@ func DefaultSettings() Settings {
 	s.Automations.BoxAlwaysOn = true
 	s.Automations.PrintBoostMinutes = 10
 	s.Automations.RoomOnPresence = true
+	s.Automations.ManualOverrideMinutes = 30
 	return s
+}
+
+// Actuator 是一路有业务名字的执行器（替代原先写死的 4 个槽位）。
+type Actuator struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Ref  string `json:"ref"`            // deviceid 或 deviceid:outlet
+	Icon string `json:"icon,omitempty"` // 一个 emoji
+	Role string `json:"role,omitempty"` // light / box_always / box_print / room；空 = 仅手动
+}
+
+type EWeLinkSettings struct {
+	Region        string     `json:"region"`
+	Account       string     `json:"account"`
+	Password      string     `json:"password,omitempty"`
+	AppID         string     `json:"app_id"`
+	AppSecret     string     `json:"app_secret"`
+	AccessToken   string     `json:"access_token,omitempty"`
+	RefreshToken  string     `json:"refresh_token,omitempty"`
+	UserAPIKey    string     `json:"user_apikey,omitempty"`
+	TokenIssuedAt int64      `json:"token_issued_at,omitempty"`
+	Actuators     []Actuator `json:"actuators,omitempty"`
+
+	// 旧版 4 个写死的槽位。现在只是 actuators 里 role 的镜像，供老前端 / 老逻辑读取；
+	// 保存时若 actuators 为空而这里非空，会自动迁移成 actuators。
+	Light     string `json:"light"`
+	BoxAlways string `json:"box_always"`
+	BoxPrint  string `json:"box_print"`
+	Room      string `json:"room"`
+}
+
+// Roles 是自动化认得的角色：键为 role，值为界面文案。
+var Roles = []struct{ Key, Label string }{
+	{"light", "补光灯"},
+	{"box_always", "仓内·常开空气净化器"},
+	{"box_print", "仓内·备用空气净化器"},
+	{"room", "仓外·空气净化器"},
+}
+
+func (e *EWeLinkSettings) RoleRef(role string) string {
+	for _, a := range e.Actuators {
+		if a.Role == role && a.Ref != "" {
+			return a.Ref
+		}
+	}
+	return ""
+}
+
+// normalize 把 actuators 整理成"ID 唯一、每个角色最多一个"，并把旧字段镜像过去。
+// 旧字段有值而 actuators 为空时自动迁移（升级兼容）。
+func (e *EWeLinkSettings) normalize() {
+	legacy := map[string]string{
+		"light": e.Light, "box_always": e.BoxAlways, "box_print": e.BoxPrint, "room": e.Room,
+	}
+	if len(e.Actuators) == 0 {
+		for _, r := range Roles {
+			if ref := legacy[r.Key]; ref != "" {
+				e.Actuators = append(e.Actuators, Actuator{ID: r.Key, Name: r.Label, Ref: ref, Icon: "🔌", Role: r.Key})
+			}
+		}
+	}
+	seenID, seenRole := map[string]bool{}, map[string]bool{}
+	out := e.Actuators[:0]
+	for _, a := range e.Actuators {
+		// ref 允许为空：执行器可以先建好再绑（界面显示"未绑定"）
+		a.Ref = strings.TrimSpace(a.Ref)
+		if a.ID == "" || seenID[a.ID] {
+			a.ID = NewID()
+		}
+		seenID[a.ID] = true
+		if a.Role != "" {
+			if _, known := roleLabel(a.Role); !known || seenRole[a.Role] {
+				a.Role = ""
+			} else {
+				seenRole[a.Role] = true
+			}
+		}
+		if strings.TrimSpace(a.Name) == "" {
+			a.Name = roleDefaultName(a.Role)
+		}
+		if a.Icon == "" {
+			a.Icon = "🔌"
+		}
+		out = append(out, a)
+	}
+	e.Actuators = out
+	e.Light, e.BoxAlways, e.BoxPrint, e.Room = e.RoleRef("light"), e.RoleRef("box_always"), e.RoleRef("box_print"), e.RoleRef("room")
+}
+
+func roleLabel(role string) (string, bool) {
+	for _, r := range Roles {
+		if r.Key == role {
+			return r.Label, true
+		}
+	}
+	return "", false
+}
+
+func roleDefaultName(role string) string {
+	if l, ok := roleLabel(role); ok {
+		return l
+	}
+	return "执行器"
 }
 
 func (s *Store) LoadSettings() Settings {
@@ -261,6 +355,7 @@ func (s *Store) LoadSettings() Settings {
 	if out.Site.Title == "" {
 		out.Site.Title = "PandaSpool"
 	}
+	out.EWeLink.normalize()
 	return out
 }
 
@@ -286,6 +381,22 @@ func (s *Store) SaveSettings(in Settings) error {
 	if (in.EWeLink.RefreshToken == "" || in.EWeLink.RefreshToken == "********") && !newEWPass && !ewAccountChanged {
 		in.EWeLink.RefreshToken = cur.EWeLink.RefreshToken
 	}
+	if (in.EWeLink.UserAPIKey == "" || in.EWeLink.UserAPIKey == "********") && !newEWPass && !ewAccountChanged {
+		in.EWeLink.UserAPIKey = cur.EWeLink.UserAPIKey
+	}
+	if in.EWeLink.TokenIssuedAt == 0 && !newEWPass && !ewAccountChanged {
+		in.EWeLink.TokenIssuedAt = cur.EWeLink.TokenIssuedAt
+	}
+	if newEWPass || ewAccountChanged {
+		// 换了账号/密码：旧令牌全部作废，让客户端按新凭据重新登录
+		in.EWeLink.AccessToken, in.EWeLink.RefreshToken, in.EWeLink.UserAPIKey = "", "", ""
+		in.EWeLink.TokenIssuedAt = 0
+	}
+	// 老前端/其他客户端没带 actuators 字段（nil）就沿用现有表；带了（哪怕空数组）以它为准
+	if in.EWeLink.Actuators == nil {
+		in.EWeLink.Actuators = cur.EWeLink.Actuators
+	}
+	in.EWeLink.normalize()
 	newEzSecret := in.Ezviz.AppSecret != "" && in.Ezviz.AppSecret != "********" && in.Ezviz.AppSecret != cur.Ezviz.AppSecret
 	ezKeyChanged := in.Ezviz.AppKey != "" && in.Ezviz.AppKey != cur.Ezviz.AppKey
 	if in.Ezviz.AppSecret == "" || in.Ezviz.AppSecret == "********" {
@@ -366,6 +477,9 @@ func Redact(in Settings) Settings {
 	if in.EWeLink.RefreshToken != "" {
 		in.EWeLink.RefreshToken = "********"
 	}
+	if in.EWeLink.UserAPIKey != "" {
+		in.EWeLink.UserAPIKey = "********"
+	}
 	if in.Bambu.LanCode != "" {
 		in.Bambu.LanCode = "********"
 	}
@@ -400,15 +514,15 @@ func Redact(in Settings) Settings {
 }
 
 type Product struct {
-	ID          string            `json:"id"`
-	Brand       string            `json:"brand"`
-	ProductLine string            `json:"product_line"`
-	Material    string            `json:"material"`
+	ID            string            `json:"id"`
+	Brand         string            `json:"brand"`
+	ProductLine   string            `json:"product_line"`
+	Material      string            `json:"material"`
 	BambuPresetID string            `json:"bambu_preset_id"`
-	Notes       string            `json:"notes"`
-	CreatedAt   string            `json:"created_at"`
-	Colors      []Color           `json:"colors,omitempty"`
-	Card        map[string]string `json:"card,omitempty"`
+	Notes         string            `json:"notes"`
+	CreatedAt     string            `json:"created_at"`
+	Colors        []Color           `json:"colors,omitempty"`
+	Card          map[string]string `json:"card,omitempty"`
 }
 
 type Color struct {
@@ -528,11 +642,11 @@ func (s *Store) ListColors(productID string) ([]Color, error) {
 }
 
 func (s *Store) GetColor(id string) (Color, error) {
-    var c Color
-    err := s.DB.QueryRow(`SELECT id,product_id,name,color_family,unopened,opened,notes FROM colors WHERE id=?`, id).
-        Scan(&c.ID, &c.ProductID, &c.Name, &c.ColorFamily, &c.Unopened, &c.Opened, &c.Notes)
-    s.fillColorCost(&c)
-    return c, err
+	var c Color
+	err := s.DB.QueryRow(`SELECT id,product_id,name,color_family,unopened,opened,notes FROM colors WHERE id=?`, id).
+		Scan(&c.ID, &c.ProductID, &c.Name, &c.ColorFamily, &c.Unopened, &c.Opened, &c.Notes)
+	s.fillColorCost(&c)
+	return c, err
 }
 
 func (s *Store) ListAllColors() ([]Color, error) {

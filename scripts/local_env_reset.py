@@ -32,7 +32,15 @@ db = sqlite3.connect(DST, timeout=10)
 db.execute("PRAGMA integrity_check").fetchone()
 if h:
     db.execute("UPDATE meta SET v=? WHERE k='admin_password'", (h,))
-sn = json.loads(db.execute("SELECT v FROM settings WHERE k='app'").fetchone()[0])["bambu"].get("printer_sn", "")
+raw_settings = db.execute("SELECT v FROM settings WHERE k='app'").fetchone()[0]
+sn = json.loads(raw_settings)["bambu"].get("printer_sn", "")
+# 2b) 易微联凭据必须清空：酷宅规则是"同账号同 APPID 只能一处在线"，
+#     本地实例若拿生产账号登录会把生产 token 顶掉（401），表现为生产插座莫名失灵。
+ls = json.loads(raw_settings)
+for k in ("password", "access_token", "refresh_token", "user_apikey"):
+    ls["ewelink"][k] = ""
+ls["ewelink"]["token_issued_at"] = 0
+db.execute("UPDATE settings SET v=? WHERE k='app'", (json.dumps(ls),))
 db.commit()
 
 # 3) 萤石凭证从生产拉取

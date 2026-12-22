@@ -28,7 +28,7 @@ PandaSpool 面向 3D 打印农场和硬核玩家，解决几件拓竹生态里�
 |---|---|
 | 第三方料盘 AMS 识别混乱，实物和 App 对不上 | 入库时在**拓竹云端创建自定义耗材**、注入短编号备注。盘上写 `pm001`，云端和本站 1:1 对应；称重后余量同步云端 |
 | 30 卷白 PLA 分不清哪卷在哪 | 色系 × 材料的库存矩阵、未开封/开封台账、入库记账加权均价、参数横评（冲突并存不覆盖） |
-| 打 ABS 忘开净化器，打完忘关 | 易微联插座联动：打印自动开排风/净化，结束后延时关闭；状态变化才下发指令 |
+| 打 ABS 忘开净化器，打完忘关 | 易微联插座联动：打印自动开排风/净化，结束后延时关闭；实时连接秒级同步真实状态，只在状态不一致时下发；你手动改过的地方自动化让路 |
 | 舱内情况要切三四个 App | 拓竹 MQTT 实时数据 + 萤石云直播同一页面；打印结束 10 分钟自动推送企业微信 |
 | 调好的参数散落在聊天记录里 | 产品/颜色/参数档案，支持 AI 起草 → 人工确认的治理流（AI 只能写草稿，不能改库存） |
 
@@ -40,7 +40,7 @@ PandaSpool 面向 3D 打印农场和硬核玩家，解决几件拓竹生态里�
 - **机台监控**：喷嘴/热床温度、进度、层号、剩余时间、速度档、AMS 装载；自动识别外部料架的闲置占位报文，不误报耗材
 - **物理料盘**：快捷入库分配短编号 → 拓竹云端建档 → 记号笔写盘；称重同步、开封/用完状态流转、报废联动云端删除
 - **耗材档案**：品牌/系列/材质、色卡与在架库存、烘干/喷嘴/热床参数多来源并存、冲突提示、横评对比
-- **环境联动**：易微联继电器（多通道自动拆分）、打印加强延时、补光灯、车间有人感应
+- **环境联动**：易微联继电器（多通道自动拆分）按"执行器"表管理（名字 + 角色 + 通道），打印加强延时、补光灯、车间有人感应；云 WebSocket 实时推送状态，机台页轮询零云端调用；令牌 402 自动用 refresh token 链式续期（一次登录永久有效），401/406 自愈，失败退避并在界面红条提示
 - **监控**：萤石云 iframe 直播，画面旋转/裁切，验证码加密设备支持
 - **空气**：ESP32 探头上报 PM2.5/温湿度/人体存在，GB/T 18883 对照
 - **通知**：企业微信自建应用，打印结束 10 分钟后自动推送（文本卡片，无配图）
@@ -79,7 +79,7 @@ go build -o pandaspool ./cmd/pandaspool
 |---|---|---|
 | 拓竹云 | 地区 + 打印机 SN + 账号 | 国内通常需要验证码登录，登录一次后记住 Token；也可直接粘贴 accessToken |
 | 拓竹局域网直连 | 打印机内网 IP + 屏幕上的访问码 | 中枢与打印机同网段（或经 WireGuard/frp 隧道）时填写；填了 MQTT 直连打印机 8883，不依赖拓竹云 |
-| 易微联 | App 同一套账号 | 登录后点选绑定各路继电器，三联会拆成三路；密码登录报 407 时改用网页版 Token |
+| 易微联 | App 同一套账号 | 点「连接并拉取设备」后在设备列表里把每个通道绑到一个执行器（三联会拆成三路）；令牌到期自动续期，不用每月重登；密码登录报 407 时改用网页版 Token |
 | 萤石 | AppKey/Secret + 设备序列号 | 验证码在设备底部标签；画面支持旋转与上下左右裁切 |
 | 企业微信 | 企业ID + 应用Secret + AgentID + AESKey | 按"接收消息"URL 校验流程配置，用于图片推送 |
 | 空气探头 | 复制空气令牌到 ESP32 固件 | `POST /api/ingest/air`，格式见 [`firmware/air-post.example.json`](firmware/air-post.example.json) |
@@ -91,7 +91,7 @@ go build -o pandaspool ./cmd/pandaspool
 ├── cmd/pandaspool/       # 入口（serve / reset-admin）
 ├── internal/
 │   ├── bambu/            # 拓竹：云登录、云端耗材 CRUD、局域网 MQTT 状态机
-│   ├── ewelink/          # 易微联：登录（含社区 APPID 回退）、设备/通道、token 自动续期
+│   ├── ewelink/          # 易微联：登录（含社区 APPID 回退）、refresh token 链式续期、401/402/406 恢复链、云 WebSocket 实时连接、设备/通道缓存
 │   ├── ezviz/            # 萤石：AccessToken、取流
 │   ├── server/           # HTTP 路由、会话鉴权、通知、自动化巡检
 │   └── store/            # SQLite（WAL）：库存/料盘/参数/收集箱/预设/治理
@@ -130,7 +130,7 @@ go build -o pandaspool ./cmd/pandaspool
 - **Printer monitoring**: local MQTT telemetry (temps, progress, layers, AMS loadout), with sane handling of the idle-state `tray_now=254` placeholder quirk.
 - **LAN direct-connect**: point the hub at the printer's LAN IP + access code and MQTT streams straight from the printer — no Bambu cloud dependency.
 - **A1 built-in camera**: on-network snapshots (1536x1080) of the chamber camera via the chamber-image protocol, plus chamber-light state reporting.
-- **Environment automation**: exhaust/purifier auto-on while printing, delayed auto-off, fill light, presence sensing via eWeLink relays.
+- **Environment automation**: exhaust/purifier auto-on while printing, delayed auto-off, fill light, presence sensing via eWeLink relays — driven by a cloud WebSocket feed (true device state, receipts for every command), with refresh-token chaining so one login lasts indefinitely.
 - **Filament archive**: products, colors, stock ledger, purchase cost averaging, multi-source parameter claims with conflict detection and comparison views.
 - **AI-friendly**: read-only material pack + draft-only write API (`/llms.txt` documents it), so agents can help without touching inventory.
 - **Zero-ops stack**: Go stdlib + pure-Go SQLite (WAL) + vanilla JS SPA embedded via `go:embed`. One binary, one data directory.

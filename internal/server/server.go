@@ -36,7 +36,11 @@ type Server struct {
 	ez     *ezviz.Client
 	mu     sync.Mutex
 	lastOn map[string]bool
+	// 自动化下发失败后的退避：ref → 下一次允许尝试的时间 / 连续失败次数
+	nextTry      map[string]time.Time
+	switchFails  map[string]int
 	lastAirPrune string
+	lastMaintain time.Time
 
 	notifiedPrintEnd time.Time
 
@@ -64,7 +68,7 @@ func New(dataDir, listen string) (*Server, error) {
 	s := &Server{
 		st: st, sess: cs,
 		bambu: bambu.New(), ew: ewelink.New(), ez: ezviz.New(),
-		lastOn: map[string]bool{},
+		lastOn: map[string]bool{}, nextTry: map[string]time.Time{}, switchFails: map[string]int{},
 	}
 	if val, err := st.GetMeta("last_loaded_filament"); err == nil && val != "" {
 		s.lastLoadedFilament = val
@@ -78,11 +82,16 @@ func New(dataDir, listen string) (*Server, error) {
 			_ = st.SetMeta("last_loaded_filament", histFilament)
 		}
 	}
-	// eWeLink 客户端在 401/406 后会自动重登，新 token 通过回调落库，重启不丢。
-	s.ew.OnTokenRefresh(func(at, rt string) {
+	// eWeLink 客户端在 401/402/406 后会走"refresh token 续期 → 密码重登"的恢复链，
+	// 新凭据通过回调落库，重启不丢。
+	s.ew.OnTokenRefresh(func(t ewelink.Tokens) {
 		cfg := s.st.LoadSettings()
-		cfg.EWeLink.AccessToken = at
-		cfg.EWeLink.RefreshToken = rt
+		cfg.EWeLink.AccessToken = t.AT
+		cfg.EWeLink.RefreshToken = t.RT
+		cfg.EWeLink.UserAPIKey = t.APIKey
+		if !t.IssuedAt.IsZero() {
+			cfg.EWeLink.TokenIssuedAt = t.IssuedAt.Unix()
+		}
 		_ = s.st.SaveSettings(cfg)
 	})
 	// 萤石同理：token 落库。萤石每次发新 token 会作废旧 token，
@@ -125,6 +134,7 @@ func New(dataDir, listen string) (*Server, error) {
 	mux.HandleFunc("/api/settings/test/ezviz", s.auth(s.testEzviz))
 	mux.HandleFunc("/api/settings/test/wecom", s.auth(s.testWeCom))
 	mux.HandleFunc("/api/ewelink/devices", s.auth(s.ewDevices))
+	mux.HandleFunc("/api/ewelink/status", s.auth(s.ewStatus))
 	mux.HandleFunc("/api/ewelink/switch", s.auth(s.ewSwitch))
 	mux.HandleFunc("/api/products", s.auth(s.products))
 	mux.HandleFunc("/api/products/", s.auth(s.productItem))
@@ -260,7 +270,6 @@ func (s *Server) authAI(next http.HandlerFunc) http.HandlerFunc {
 		next(w, r)
 	}
 }
-
 
 // ---- 基础 ----
 
@@ -496,18 +505,35 @@ func (s *Server) persistBambuToken() {
 
 // ---- 易微联 ----
 
+// ewErr 用非 200 状态回 JSON 错误（前端 api() 只在非 200 时抛错，
+// 以前登录失败也回 200，页面就提示"登录成功"——这是"看起来成功其实没登上去"的根源）。
+func (s *Server) ewErr(w http.ResponseWriter, code int, err error) {
+	st := s.ew.Status()
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(map[string]any{"error": err.Error(), "status": st})
+}
+
+// ewStatus 给设置页的"登录状态卡"：只读内存，不打云端。
+func (s *Server) ewStatus(w http.ResponseWriter, r *http.Request) {
+	out := s.ew.Status()
+	out["ok"] = true
+	out["devices"] = s.ew.CachedChannels()
+	json.NewEncoder(w).Encode(out)
+}
+
+// testEWeLink = "连接"：已有可用 token 就直接用，没有才按 refresh → 密码 补；然后重拉设备列表。
 func (s *Server) testEWeLink(w http.ResponseWriter, r *http.Request) {
-	if err := s.ew.Login(); err != nil {
-		json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
+	if err := s.ew.Ensure(); err != nil {
+		s.ewErr(w, http.StatusBadGateway, err)
 		return
 	}
-	devs, err := s.ew.Devices()
+	devs, err := s.ew.ReloadDevices()
 	if err != nil {
-		json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
+		s.ewErr(w, http.StatusBadGateway, err)
 		return
 	}
-	s.persistEWeLinkTokens()
-	json.NewEncoder(w).Encode(map[string]any{"ok": true, "devices": devs})
+	json.NewEncoder(w).Encode(map[string]any{"ok": true, "devices": devs, "status": s.ew.Status()})
 }
 
 func (s *Server) ewelinkToken(w http.ResponseWriter, r *http.Request) {
@@ -516,39 +542,51 @@ func (s *Server) ewelinkToken(w http.ResponseWriter, r *http.Request) {
 	}
 	json.NewDecoder(r.Body).Decode(&req)
 	if err := s.ew.ApplyToken(req.AccessToken); err != nil {
-		json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
+		s.ewErr(w, http.StatusBadRequest, err)
 		return
 	}
-	devs, err := s.ew.Devices()
+	devs, err := s.ew.ReloadDevices()
 	if err != nil {
-		json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
+		s.ewErr(w, http.StatusBadGateway, err)
 		return
 	}
-	s.persistEWeLinkTokens()
-	json.NewEncoder(w).Encode(map[string]any{"ok": true, "devices": devs})
+	json.NewEncoder(w).Encode(map[string]any{"ok": true, "devices": devs, "status": s.ew.Status()})
 }
 
 func (s *Server) persistEWeLinkTokens() {
-	at, rt := s.ew.Tokens()
-	if at == "" {
+	t := s.ew.Tokens()
+	if t.AT == "" {
 		return
 	}
 	cfg := s.st.LoadSettings()
-	if cfg.EWeLink.AccessToken == at && cfg.EWeLink.RefreshToken == rt {
+	if cfg.EWeLink.AccessToken == t.AT && cfg.EWeLink.RefreshToken == t.RT {
 		return
 	}
-	cfg.EWeLink.AccessToken = at
-	cfg.EWeLink.RefreshToken = rt
+	cfg.EWeLink.AccessToken = t.AT
+	cfg.EWeLink.RefreshToken = t.RT
+	cfg.EWeLink.UserAPIKey = t.APIKey
+	if !t.IssuedAt.IsZero() {
+		cfg.EWeLink.TokenIssuedAt = t.IssuedAt.Unix()
+	}
 	_ = s.st.SaveSettings(cfg)
 }
 
+// ewDevices 默认返回缓存（实时连接推送维持的最新状态）；?refresh=1 强制重拉云端。
 func (s *Server) ewDevices(w http.ResponseWriter, r *http.Request) {
-	devs, err := s.ew.Devices()
+	var (
+		devs []ewelink.Channel
+		err  error
+	)
+	if r.URL.Query().Get("refresh") == "1" {
+		devs, err = s.ew.ReloadDevices()
+	} else {
+		devs, err = s.ew.Devices()
+	}
 	if err != nil {
-		json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
+		s.ewErr(w, http.StatusBadGateway, err)
 		return
 	}
-	json.NewEncoder(w).Encode(map[string]any{"ok": true, "devices": devs})
+	json.NewEncoder(w).Encode(map[string]any{"ok": true, "devices": devs, "status": s.ew.Status()})
 }
 
 func (s *Server) ewSwitch(w http.ResponseWriter, r *http.Request) {
@@ -557,11 +595,14 @@ func (s *Server) ewSwitch(w http.ResponseWriter, r *http.Request) {
 		On bool   `json:"on"`
 	}
 	json.NewDecoder(r.Body).Decode(&req)
+	start := time.Now()
 	if err := s.ew.Switch(req.ID, req.On); err != nil {
-		json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadGateway)
+		json.NewEncoder(w).Encode(map[string]any{"error": err.Error(), "status": s.ew.Status(), "ms": time.Since(start).Milliseconds()})
 		return
 	}
-	json.NewEncoder(w).Encode(map[string]any{"ok": true})
+	json.NewEncoder(w).Encode(map[string]any{"ok": true, "ms": time.Since(start).Milliseconds()})
 }
 
 // ---- 萤石 ----
@@ -1157,20 +1198,48 @@ func (s *Server) machine(w http.ResponseWriter, r *http.Request) {
 		mobileMap = map[string]any{"online": false, "is_live": false, "is_stale": true}
 	}
 
-	if devs, err := s.ew.Devices(); err == nil {
-		for _, dev := range devs {
-			if dev.ID == cfg.EWeLink.BoxPrint || dev.ID == cfg.EWeLink.BoxAlways {
-				airMap["box_always"] = dev.On != nil && *dev.On
-				airMap["box_print"] = dev.On != nil && *dev.On
-				if dev.ID == cfg.EWeLink.BoxPrint {
-					airMap["exhaust"] = dev.On != nil && *dev.On
-				}
-			} else if dev.ID == cfg.EWeLink.Light {
-				airMap["light"] = dev.On != nil && *dev.On
-			} else if dev.ID == cfg.EWeLink.Room {
-				airMap["room"] = dev.On != nil && *dev.On
-			}
+	// 易微联：只读内存缓存（实时连接推送维持最新状态），机台页轮询不打云端
+	ewStatus := s.ew.Status()
+	roleState := func(role string) *bool {
+		ref := cfg.EWeLink.RoleRef(role)
+		if ref == "" {
+			return nil
 		}
+		ch, ok := s.ew.Channel(ref)
+		if !ok {
+			return nil
+		}
+		return ch.On
+	}
+	if on := roleState("box_always"); on != nil {
+		airMap["box_always"] = *on
+	}
+	if on := roleState("box_print"); on != nil {
+		airMap["box_print"] = *on
+		airMap["exhaust"] = *on
+	}
+	if on := roleState("light"); on != nil {
+		airMap["light"] = *on
+	}
+	if on := roleState("room"); on != nil {
+		airMap["room"] = *on
+	}
+	actuators := []map[string]any{}
+	for _, a := range cfg.EWeLink.Actuators {
+		row := map[string]any{"id": a.ID, "name": a.Name, "icon": a.Icon, "role": a.Role, "ref": a.Ref, "on": nil, "online": false}
+		if strings.TrimSpace(a.Ref) == "" {
+			row["unbound"] = true
+		} else if ch, ok := s.ew.Channel(a.Ref); ok {
+			row["online"] = ch.Online
+			row["device"] = ch.Device
+			if ch.On != nil {
+				row["on"] = *ch.On
+			}
+		} else {
+			// 缓存里没有这台设备：未登录 / 已被删除 / 绑定写错
+			row["missing"] = true
+		}
+		actuators = append(actuators, row)
 	}
 
 	ezStatus := s.ez.Status()
@@ -1185,7 +1254,16 @@ func (s *Server) machine(w http.ResponseWriter, r *http.Request) {
 		"air_ts":      airMap["ts"],
 		"mobile":      mobileMap,
 		"ezviz":       ezStatus,
+		"actuators":   actuators,
+		"ewelink":     ewStatus,
 	})
+}
+
+// writeJSONErr 用非 200 状态回 JSON 错误，前端 api() 会把 error 文案直接抛出来。
+func writeJSONErr(w http.ResponseWriter, code int, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(map[string]any{"error": msg})
 }
 
 func (s *Server) actuator(w http.ResponseWriter, r *http.Request) {
@@ -1201,27 +1279,28 @@ func (s *Server) actuator(w http.ResponseWriter, r *http.Request) {
 
 	cfg := s.st.LoadSettings()
 	var ref string
-	switch id {
-	case "light":
-		ref = cfg.EWeLink.Light
-	case "box_always":
-		ref = cfg.EWeLink.BoxAlways
-	case "box_print", "exhaust":
-		ref = cfg.EWeLink.BoxPrint
-	case "room":
-		ref = cfg.EWeLink.Room
+	for _, a := range cfg.EWeLink.Actuators {
+		if a.ID == id {
+			ref = a.Ref
+			break
+		}
 	}
-
 	if ref == "" {
-		http.Error(w, "这一路还没绑定设备", http.StatusBadRequest)
+		ref = cfg.EWeLink.RoleRef(id) // 老前端按角色名调用
+	}
+	if ref == "" {
+		writeJSONErr(w, http.StatusBadRequest, "这一路还没绑定设备，先到设置页绑定")
 		return
 	}
 	if err := s.ew.Switch(ref, body.On); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		writeJSONErr(w, http.StatusBadGateway, err.Error())
 		return
 	}
+	// 手动操作算"人工覆盖"：自动化在覆盖窗口内不抢回这一路
+	s.ew.MarkManual(ref)
 	s.mu.Lock()
 	s.lastOn[ref] = body.On
+	delete(s.nextTry, ref)
 	s.mu.Unlock()
 	w.Write([]byte(`{"status":"ok"}`))
 }
@@ -1673,13 +1752,15 @@ func (s *Server) applyIntegrations() {
 	s.bambu.SetBoostMinutes(cfg.Automations.PrintBoostMinutes)
 	s.bambu.Reconnect()
 	s.ew.Configure(ewelink.Config{
-		Region:       cfg.EWeLink.Region,
-		Account:      cfg.EWeLink.Account,
-		Password:     cfg.EWeLink.Password,
-		AppID:        cfg.EWeLink.AppID,
-		AppSecret:    cfg.EWeLink.AppSecret,
-		AccessToken:  cfg.EWeLink.AccessToken,
-		RefreshToken: cfg.EWeLink.RefreshToken,
+		Region:        cfg.EWeLink.Region,
+		Account:       cfg.EWeLink.Account,
+		Password:      cfg.EWeLink.Password,
+		AppID:         cfg.EWeLink.AppID,
+		AppSecret:     cfg.EWeLink.AppSecret,
+		AccessToken:   cfg.EWeLink.AccessToken,
+		RefreshToken:  cfg.EWeLink.RefreshToken,
+		UserAPIKey:    cfg.EWeLink.UserAPIKey,
+		TokenIssuedAt: cfg.EWeLink.TokenIssuedAt,
 	})
 	s.ez.Configure(cfg.Ezviz.AppKey, cfg.Ezviz.AppSecret)
 	s.ez.SetSeed(cfg.Ezviz.AccessToken, time.UnixMilli(cfg.Ezviz.TokenExpireAt))
@@ -1717,15 +1798,23 @@ func (s *Server) latestPresence(maxAge time.Duration) (present, ok bool) {
 	return p, true
 }
 
-// automate 每 10 秒巡检一次。开关命令只在目标状态和上次下发不一致时才发，
-// 避免每 10 秒对同一个插座重复下发。
+// automate 每 10 秒巡检一次。开关指令只在"设备真实状态 ≠ 目标状态"时才下发
+// （状态来自实时连接推送，稳态下零云端调用）；失败按 30s→10min 退避；
+// 用户刚手动改过的通道在覆盖窗口内不接管。每小时做一次 token 维护（链式续期）。
 func (s *Server) automate() {
 	for {
 		time.Sleep(10 * time.Second)
 		s.tickNotifications()
 		s.dailyAirPrune()
+		if time.Since(s.lastMaintain) > time.Hour {
+			s.lastMaintain = time.Now()
+			if err := s.ew.Maintain(); err != nil {
+				log.Printf("ewelink token 维护: %v", err)
+			}
+		}
 		cfg := s.st.LoadSettings()
-		if cfg.EWeLink.BoxPrint != "" {
+		ew := cfg.EWeLink
+		if ref := ew.RoleRef("box_print"); ref != "" {
 			// 仓内打印加强：有人在打印间立即开启（LD2410C 真值，开关默认开）；
 			// 没人时看打印状态——打印中或打印后加强窗口内维持，冷却结束关闭。
 			on := cfg.Automations.PrintBoostMinutes > 0 && s.bambu.PrintingOrBoost(cfg.Automations.PrintBoostMinutes)
@@ -1734,27 +1823,60 @@ func (s *Server) automate() {
 					on = true
 				}
 			}
-			s.switchOnce(cfg.EWeLink.BoxPrint, on)
+			s.switchOnce(cfg, ref, on)
 		}
-		if cfg.EWeLink.BoxAlways != "" {
-			s.switchOnce(cfg.EWeLink.BoxAlways, cfg.Automations.BoxAlwaysOn)
+		if ref := ew.RoleRef("box_always"); ref != "" {
+			s.switchOnce(cfg, ref, cfg.Automations.BoxAlwaysOn)
+		}
+		if ref := ew.RoleRef("room"); cfg.Automations.RoomOnPresence && ref != "" {
+			// 仓外：30 分钟内有人就开，没人就关（开关关掉则这一路只手动）
+			p, ok := s.latestPresence(30 * time.Minute)
+			s.switchOnce(cfg, ref, ok && p)
 		}
 	}
 }
 
-func (s *Server) switchOnce(ref string, on bool) {
+func (s *Server) switchOnce(cfg store.Settings, ref string, on bool) {
 	s.mu.Lock()
 	prev, seen := s.lastOn[ref]
+	next, hasNext := s.nextTry[ref]
 	s.mu.Unlock()
-	if seen && prev == on {
+	if hasNext && time.Now().Before(next) {
+		return // 还在失败退避窗口里
+	}
+	// 人工覆盖窗口：用户刚在 App / 物理键 / 机台页手动改过，自动化先不接管
+	if min := cfg.Automations.ManualOverrideMinutes; min > 0 {
+		if t, ok := s.ew.ExternalChangeAt(ref); ok && time.Since(t) < time.Duration(min)*time.Minute {
+			return
+		}
+	}
+	// 以设备真实状态为准；状态未知时才退回"上次下发过就不再重复"
+	if ch, ok := s.ew.Channel(ref); ok && ch.On != nil {
+		if *ch.On == on {
+			s.mu.Lock()
+			s.lastOn[ref] = on
+			s.mu.Unlock()
+			return
+		}
+	} else if seen && prev == on {
 		return
 	}
 	if err := s.ew.Switch(ref, on); err != nil {
-		log.Printf("automate switch %s: %v", ref, err)
+		s.mu.Lock()
+		s.switchFails[ref]++
+		d := 30 * time.Second * time.Duration(1<<uint(min(s.switchFails[ref]-1, 5)))
+		if d > 10*time.Minute {
+			d = 10 * time.Minute
+		}
+		s.nextTry[ref] = time.Now().Add(d)
+		s.mu.Unlock()
+		log.Printf("automate switch %s: %v（%v 后重试）", ref, err, d)
 		return
 	}
 	s.mu.Lock()
 	s.lastOn[ref] = on
+	delete(s.switchFails, ref)
+	delete(s.nextTry, ref)
 	s.mu.Unlock()
 }
 
