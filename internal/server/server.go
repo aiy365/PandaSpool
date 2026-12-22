@@ -13,7 +13,6 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -141,24 +140,6 @@ func New(dataDir, listen string) (*Server, error) {
 	mux.HandleFunc("/api/ewelink/devices", s.auth(s.ewDevices))
 	mux.HandleFunc("/api/ewelink/status", s.auth(s.ewStatus))
 	mux.HandleFunc("/api/ewelink/switch", s.auth(s.ewSwitch))
-	mux.HandleFunc("/api/products", s.auth(s.products))
-	mux.HandleFunc("/api/products/", s.auth(s.productItem))
-	mux.HandleFunc("/api/spools", s.auth(s.spoolsHandler))
-	mux.HandleFunc("/api/spools/cloud/", s.auth(s.spoolCloudHandler))
-	mux.HandleFunc("/api/spools/sync-color", s.auth(s.spoolSyncColor))
-	mux.HandleFunc("/api/spools/", s.auth(s.spoolItemHandler))
-	mux.HandleFunc("/api/presets", s.auth(s.presetsListHandler))
-	mux.HandleFunc("/api/presets/sync", s.auth(s.presetsSyncHandler))
-	mux.HandleFunc("/api/presets/", s.auth(s.presetItem))
-	mux.HandleFunc("/api/inbox/", s.authAny(s.inboxItem))
-	mux.HandleFunc("/api/colors", s.auth(s.colors))
-	mux.HandleFunc("/api/stock-ins", s.auth(s.stockIns))
-	mux.HandleFunc("/api/claims", s.auth(s.claims))
-	mux.HandleFunc("/api/claims/review", s.auth(s.reviewClaim))
-	mux.HandleFunc("/api/compare", s.auth(s.compare))
-	mux.HandleFunc("/api/ai/materials", s.authAI(s.aiMaterials))
-	mux.HandleFunc("/api/ai/drafts", s.authAI(s.aiDrafts))
-	mux.HandleFunc("/llms.txt", s.authAI(s.llmsTxt))
 	mux.HandleFunc("/api/desk", s.authDesk(s.desk))
 	mux.HandleFunc("/api/machine", s.auth(s.machine))
 	mux.HandleFunc("/api/actuators/", s.authDesk(s.actuator))
@@ -369,14 +350,7 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 // ---- 总览 ----
 
 func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
-	out := s.st.Summary()
-	// 物理料盘台账口径以 spools 表为准（无条件覆盖 Store.Summary 的 colors 聚合，
-	// 否则全部开封时总览会回退到旧盘点模型的陈旧数字）
-	var spTotal, spUnopened, spOpened int
-	_ = s.st.DB.QueryRow(`SELECT COUNT(*), IFNULL(SUM(status='unopened'),0), IFNULL(SUM(status='opened'),0) FROM spools`).Scan(&spTotal, &spUnopened, &spOpened)
-	out["unopened"] = spUnopened
-	out["opened"] = spOpened
-	out["spools"] = spTotal
+	out := map[string]any{}
 	st := s.bambu.Status()
 	if fil, col := resolveLoadedFilament(s, st, s.bambu.HasPrintState()); fil != "" {
 		st["loaded_filament"] = fil
@@ -401,9 +375,6 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
 	} else {
 		out["mobile"] = map[string]any{"online": false, "is_live": false, "is_stale": true}
 	}
-	drafts, _ := s.st.GovernanceCounts()
-	out["drafts"] = drafts
-	out["inbox"] = s.st.InboxPendingCount("")
 	cfg := s.st.LoadSettings()
 	out["timings"] = map[string]any{
 		"print_boost_minutes":  cfg.Automations.PrintBoostMinutes,
@@ -682,497 +653,6 @@ func (s *Server) testEzviz(w http.ResponseWriter, r *http.Request) {
 }
 
 // ---- 产品 / 颜色 ----
-
-func (s *Server) products(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	if r.Method == "GET" {
-		res, err := s.st.ListProducts()
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		json.NewEncoder(w).Encode(res)
-		return
-	}
-	var req store.Product
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	res, err := s.st.SaveProduct(req)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	json.NewEncoder(w).Encode(res)
-}
-
-func (s *Server) productItem(w http.ResponseWriter, r *http.Request) {
-	path := strings.TrimPrefix(r.URL.Path, "/api/products/")
-	parts := strings.Split(path, "/")
-	id := parts[0]
-	w.Header().Set("Content-Type", "application/json")
-
-	// /api/products/ai-create —— AI 识图新建耗材档案
-	if parts[0] == "ai-create" && r.Method == http.MethodPost {
-		s.productAICreate(w, r)
-		return
-	}
-
-	// /api/products/{id}/specs —— 批量更新工况与基础属性
-	if len(parts) == 2 && parts[1] == "specs" && r.Method == http.MethodPost {
-		s.productUpdateSpecs(w, r, id)
-		return
-	}
-
-	// /api/products/{id}/ai-vision —— AI 识图提取与自动写入
-	if len(parts) == 2 && parts[1] == "ai-vision" && r.Method == http.MethodPost {
-		s.productAIVision(w, r, id)
-		return
-	}
-
-	// /api/products/{id}/inbox —— 收集箱批量上传
-	if len(parts) == 2 && parts[1] == "inbox" {
-		if r.Method == http.MethodPost {
-			s.inboxUpload(w, r, id)
-			return
-		}
-		if r.Method == http.MethodGet {
-			items, err := s.st.ListInbox(id)
-			if err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
-				return
-			}
-			out := make([]map[string]any, 0, len(items))
-			for _, it := range items {
-				out = append(out, store.InboxPublic(it))
-			}
-			json.NewEncoder(w).Encode(out)
-			return
-		}
-	}
-
-	// /api/products/{id}/presets —— 预设上传
-	if len(parts) == 2 && parts[1] == "presets" {
-		if r.Method == http.MethodPost {
-			s.presetUpload(w, r, id)
-			return
-		}
-		if r.Method == http.MethodGet {
-			list, err := s.st.ListPresets(id)
-			if err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
-				return
-			}
-			json.NewEncoder(w).Encode(list)
-			return
-		}
-	}
-
-	if r.Method == http.MethodDelete {
-		if err := s.st.DeleteProduct(id); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		w.Write([]byte(`{"status":"ok"}`))
-		return
-	}
-	p, err := s.st.GetProduct(id)
-	if err != nil {
-		http.Error(w, "产品不存在", http.StatusNotFound)
-		return
-	}
-	// 前端产品页直接在这个对象上取扩展字段。
-	raw, _ := json.Marshal(p)
-	var out map[string]any
-	_ = json.Unmarshal(raw, &out)
-	if conflicts, err := s.st.ProductConflicts(id); err == nil {
-		out["conflicts"] = conflicts
-	}
-	out["stock_ins"], _ = s.st.ListStockInsByProduct(id)
-	items, _ := s.st.ListInbox(id)
-	inbox := make([]map[string]any, 0, len(items))
-	for _, it := range items {
-		inbox = append(inbox, store.InboxPublic(it))
-	}
-	out["inbox"] = inbox
-	out["presets"], _ = s.st.ListPresets(id)
-	json.NewEncoder(w).Encode(out)
-}
-
-// ---- 颜色 ----
-
-func (s *Server) colors(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	switch r.Method {
-	case http.MethodGet:
-		q := r.URL.Query().Get("product_id")
-		var res []store.Color
-		var err error
-		if q == "" {
-			res, err = s.st.ListAllColors()
-		} else {
-			res, err = s.st.ListColors(q)
-		}
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		json.NewEncoder(w).Encode(res)
-	case http.MethodDelete:
-		id := r.URL.Query().Get("id")
-		if id == "" {
-			http.Error(w, "缺少 id", http.StatusBadRequest)
-			return
-		}
-		if err := s.st.DeleteColor(id); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		w.Write([]byte(`{"status":"ok"}`))
-	default:
-		var req store.Color
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		res, err := s.st.SaveColor(req)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		json.NewEncoder(w).Encode(res)
-	}
-}
-
-// ---- 参数（claims） ----
-
-func (s *Server) claims(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	switch r.Method {
-	case http.MethodGet:
-		q := r.URL.Query().Get("product_id")
-		res, err := s.st.ListClaims(q)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		json.NewEncoder(w).Encode(res)
-	case http.MethodDelete:
-		id := r.URL.Query().Get("id")
-		if id == "" {
-			http.Error(w, "缺少 id", http.StatusBadRequest)
-			return
-		}
-		if err := s.st.DeleteClaim(id); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		w.Write([]byte(`{"status":"ok"}`))
-	default:
-		var req store.Claim
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		res, err := s.st.SaveClaim(req)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		json.NewEncoder(w).Encode(res)
-	}
-}
-
-func (s *Server) reviewClaim(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		ID        string `json:"id"`
-		ProductID string `json:"product_id"`
-		Status    string `json:"status"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	if req.ProductID != "" {
-		n, err := s.st.ConfirmProductDrafts(req.ProductID)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		json.NewEncoder(w).Encode(map[string]any{"ok": true, "updated": n})
-		return
-	}
-	if req.ID == "" {
-		http.Error(w, "缺少 id 或 product_id", http.StatusBadRequest)
-		return
-	}
-	if err := s.st.SetClaimStatus(req.ID, req.Status); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	w.Write([]byte(`{"status":"ok"}`))
-}
-
-// ---- 入库记账 ----
-
-func (s *Server) stockIns(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	switch r.Method {
-	case http.MethodGet:
-		if pid := r.URL.Query().Get("product_id"); pid != "" {
-			res, err := s.st.ListStockInsByProduct(pid)
-			if err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
-				return
-			}
-			json.NewEncoder(w).Encode(res)
-			return
-		}
-		res, err := s.st.ListStockIns(r.URL.Query().Get("color_id"))
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		json.NewEncoder(w).Encode(res)
-	default:
-		var req store.StockIn
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		res, err := s.st.SaveStockIn(req)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		json.NewEncoder(w).Encode(res)
-	}
-}
-
-// ---- 收集箱 ----
-
-func (s *Server) inboxUpload(w http.ResponseWriter, r *http.Request, productID string) {
-	if err := r.ParseMultipartForm(store.MaxInboxBytes); err != nil {
-		http.Error(w, "图片太大或格式不对", http.StatusBadRequest)
-		return
-	}
-	colorID := r.FormValue("color_id")
-	files := r.MultipartForm.File["files"]
-	if len(files) == 0 {
-		http.Error(w, "没有收到图片", http.StatusBadRequest)
-		return
-	}
-	if len(files) > store.MaxInboxBatch {
-		http.Error(w, fmt.Sprintf("一次最多 %d 张", store.MaxInboxBatch), http.StatusBadRequest)
-		return
-	}
-	var saved []map[string]any
-	for _, fh := range files {
-		f, err := fh.Open()
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		body, err := io.ReadAll(f)
-		f.Close()
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		it, err := s.st.SaveInboxFile(productID, colorID, fh.Filename, body)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		saved = append(saved, store.InboxPublic(it))
-	}
-	json.NewEncoder(w).Encode(map[string]any{"ok": true, "items": saved, "hint": fmt.Sprintf("已收 %d 张", len(saved))})
-}
-
-func (s *Server) inboxItem(w http.ResponseWriter, r *http.Request) {
-	path := strings.TrimPrefix(r.URL.Path, "/api/inbox/")
-	parts := strings.Split(path, "/")
-	id := parts[0]
-	w.Header().Set("Content-Type", "application/json")
-
-	// /api/inbox/{id}/file —— 图片本体
-	if len(parts) == 2 && parts[1] == "file" && r.Method == http.MethodGet {
-		it, err := s.st.GetInbox(id)
-		if err != nil {
-			http.Error(w, "图片不存在", http.StatusNotFound)
-			return
-		}
-		body, err := os.ReadFile(store.InboxPath(s.st.DataDir, it.SHA256))
-		if err != nil {
-			http.Error(w, "文件缺失", http.StatusNotFound)
-			return
-		}
-		w.Header().Set("Content-Type", it.MIME)
-		w.Header().Set("Cache-Control", "private, max-age=86400")
-		w.Write(body)
-		return
-	}
-
-	switch r.Method {
-	case http.MethodDelete:
-		if err := s.st.DeleteInbox(id); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		w.Write([]byte(`{"status":"ok"}`))
-	case http.MethodPost:
-		// /api/inbox/{id}/processed —— 标记处理完
-		var status string
-		if len(parts) == 2 && parts[1] == "processed" {
-			status = store.InboxProcessed
-		} else {
-			var req struct {
-				Status string `json:"status"`
-			}
-			json.NewDecoder(r.Body).Decode(&req)
-			status = req.Status
-		}
-		if err := s.st.SetInboxStatus(id, status); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		w.Write([]byte(`{"status":"ok"}`))
-	default:
-		it, err := s.st.GetInbox(id)
-		if err != nil {
-			http.Error(w, "图片不存在", http.StatusNotFound)
-			return
-		}
-		json.NewEncoder(w).Encode(store.InboxPublic(it))
-	}
-}
-
-// ---- 预设 ----
-
-func (s *Server) presetUpload(w http.ResponseWriter, r *http.Request, productID string) {
-	if err := r.ParseMultipartForm(store.MaxInboxBytes); err != nil {
-		http.Error(w, "文件太大", http.StatusBadRequest)
-		return
-	}
-	file, header, err := r.FormFile("file")
-	if err != nil {
-		http.Error(w, "没有收到文件", http.StatusBadRequest)
-		return
-	}
-	defer file.Close()
-	body, err := io.ReadAll(file)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	pr, drafts, err := s.st.SavePreset(productID, r.FormValue("color_id"), header.Filename, r.FormValue("authority"), r.FormValue("note"), body)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	json.NewEncoder(w).Encode(map[string]any{
-		"ok":   true,
-		"item": pr,
-		"hint": fmt.Sprintf("已抽出 %d 条草稿，去「待确认草稿」里核对", len(drafts)),
-	})
-}
-
-func (s *Server) presetItem(w http.ResponseWriter, r *http.Request) {
-	id := strings.TrimPrefix(r.URL.Path, "/api/presets/")
-	w.Header().Set("Content-Type", "application/json")
-	if r.Method == http.MethodDelete {
-		if err := s.st.DeletePreset(id); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		w.Write([]byte(`{"status":"ok"}`))
-		return
-	}
-	w.Write([]byte(`{"status":"ok"}`))
-}
-
-// ---- 横评 / AI ----
-
-func (s *Server) compare(w http.ResponseWriter, r *http.Request) {
-	res := map[string][]map[string]any{}
-	rows, err := s.st.DB.Query(`
-		SELECT p.brand || ' ' || p.product_line || ' ' || p.material AS name, c.source, c.claim_key, c.claim_value, c.unit
-		FROM claims c JOIN products p ON c.product_id = p.id
-		WHERE c.status = 'confirmed'
-	`)
-	if err != nil {
-		res["error"] = []map[string]any{{"value": err.Error()}}
-	} else {
-		defer rows.Close()
-		for rows.Next() {
-			var product, source, key, value, unit string
-			rows.Scan(&product, &source, &key, &value, &unit)
-			res[key] = append(res[key], map[string]any{
-				"product": product,
-				"source":  source,
-				"value":   value,
-				"unit":    unit,
-			})
-		}
-	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(res)
-}
-
-func (s *Server) aiMaterials(w http.ResponseWriter, r *http.Request) {
-	pack, err := s.st.AIPack()
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(pack)
-}
-
-func (s *Server) aiDrafts(w http.ResponseWriter, r *http.Request) {
-	var body json.RawMessage
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	var list []store.Claim
-	// 支持直接传数组，或 {"drafts": [...]} / {"product_id":..., "drafts":[...]}
-	var arr []store.Claim
-	if json.Unmarshal(body, &arr) == nil && arr != nil {
-		list = arr
-	} else {
-		var wrap struct {
-			Drafts []store.Claim `json:"drafts"`
-		}
-		if json.Unmarshal(body, &wrap) != nil || wrap.Drafts == nil {
-			http.Error(w, "需要 drafts 数组", http.StatusBadRequest)
-			return
-		}
-		list = wrap.Drafts
-	}
-	saved, err := s.st.SaveDrafts(list)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{"ok": true, "saved": saved})
-}
-
-func (s *Server) llmsTxt(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.Write([]byte(`PandaSpool 材料档案 API（AI 只读 + 起草）
-
-鉴权: Authorization: Bearer <AI 令牌>（设置页可查）
-
-GET  /api/ai/materials   全部产品、颜色、库存、已确认参数、草稿、冲突、收集箱
-POST /api/ai/drafts      提交草稿，body 为 claims 数组或 {"drafts":[...]}
-                         字段: product_id, color_id(可选), source(资料/Studio/实测),
-                               key, value, unit, raw
-规则: 系统记住所有说法；人确认后才算数；冲突并存不覆盖；AI 只起草稿。
-`))
-}
 
 // ---- 机台 / 执行器 / 摄像头 / 空气 ----
 
@@ -1576,6 +1056,22 @@ func (s *Server) cloudSpecsCached() ([]bambu.CloudFilament, error) {
 	}
 	specCacheList, specCacheAt = list, time.Now()
 	return list, nil
+}
+
+// cloudAdapter 用设置里的拓竹云凭据建一个云端客户端（没登录就明确报错）。
+func (s *Server) cloudAdapter() (*bambu.CloudAdapter, error) {
+	cfg := s.st.LoadSettings()
+	if cfg.Bambu.AccessToken == "" {
+		return nil, fmt.Errorf("拓竹云未登录：到设置页完成验证码登录或粘贴 accessToken")
+	}
+	return bambu.NewCloudAdapter(cfg.Bambu.Region, cfg.Bambu.AccessToken), nil
+}
+
+// jsonError 用非 200 状态回 JSON 错误（前端 api() 只在非 200 时抛错）。
+func jsonError(w http.ResponseWriter, msg string, code int) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(map[string]any{"error": msg})
 }
 
 // resolveLoadedFilament 识别外部料架上装的耗材。
