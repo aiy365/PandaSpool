@@ -589,6 +589,16 @@ async function viewMachine() {
       </div>
 
       ${card(`
+        <div class="flex items-center justify-between border-b border-base-300/60 pb-3 mb-3">
+          <h2 class="card-title text-base flex items-center gap-2">
+            <span>🍅</span><span>番茄钟</span>
+          </h2>
+          <span id="mach-pomo-badge" class="badge badge-ghost badge-sm text-xs">待开始</span>
+        </div>
+        <div id="mach-pomo"></div>
+      `)}
+
+      ${card(`
             <div class="flex items-center justify-between border-b border-base-300/60 pb-3 mb-3">
               <h2 class="card-title text-base flex items-center gap-2">
                 <span>💡</span><span>补光与控制面板</span>
@@ -717,6 +727,7 @@ async function viewMachine() {
         ? `<span class="badge ${w.cold ? "badge-info" : "badge-ghost"} badge-xs" title="${esc(w.mode || "")}">🌤 ${Number(w.temp).toFixed(1)}°C · ${w.cold ? "低温模式" : "常温"}</span>`
         : "";
     }
+    renderPomo(d.pomodoro);
 
     if (document.querySelector("[data-t]")) {
       const qs = (sel) => document.querySelector(sel);
@@ -1122,12 +1133,99 @@ async function viewMachine() {
 
   };
   await draw();
-  if (window.__machTimer) clearInterval(window.__machTimer);
-  window.__machTimer = setInterval(() => {
-    if (route() !== "/machine" || document.hidden) return;
-    draw();
-  }, 15000);
+    if (window.__machTimer) clearInterval(window.__machTimer);
+    window.__machTimer = setInterval(() => {
+      if (route() !== "/machine" || document.hidden) return;
+      draw();
+    }, 15000);
 }
+
+// ===== 番茄钟：中枢跑状态机，页面只负责走秒和按钮 =====
+// p = /api/machine 的 pomodoro：{phase, paused, ends_at, remaining, total, server_time, round, done_today, ...}
+function pomoRemain(p) {
+  if (!p || p.phase === "idle") return 0;
+  if (p.paused) return p.remaining || 0;
+  const offset = (p.server_time || 0) - window.__pomoLocalTs; // 服务器时间 - 本地时间
+  const nowSrv = Date.now() / 1000 + offset;
+  return Math.max(0, Math.round(p.ends_at - nowSrv));
+}
+function pomoFmt(sec) {
+  sec = Math.max(0, sec | 0);
+  return String(Math.floor(sec / 60)).padStart(2, "0") + ":" + String(sec % 60).padStart(2, "0");
+}
+const POMO_STYLE = {
+  work: { label: "专注", badge: "badge-error", bar: "bg-error" },
+  break: { label: "短休息", badge: "badge-success", bar: "bg-success" },
+  long_break: { label: "长休息", badge: "badge-info", bar: "bg-info" },
+  idle: { label: "待开始", badge: "badge-ghost", bar: "bg-primary" },
+};
+function renderPomo(p) {
+  const box = document.getElementById("mach-pomo");
+  if (!box) return;
+  if (p) {
+    window.__pomo = p;
+    window.__pomoLocalTs = Date.now() / 1000;
+  }
+  p = window.__pomo || { phase: "idle" };
+  const st = POMO_STYLE[p.phase] || POMO_STYLE.idle;
+  const remain = pomoRemain(p);
+  const total = p.total || 1;
+  const pct = p.phase === "idle" ? 0 : Math.min(100, Math.max(0, Math.round((1 - remain / total) * 100)));
+  const badge = document.getElementById("mach-pomo-badge");
+  if (badge) {
+    badge.className = `badge badge-sm text-xs ${p.paused ? "badge-warning" : st.badge}`;
+    badge.textContent = p.paused ? "已暂停" : st.label;
+  }
+  const running = !!p.phase && p.phase !== "idle";
+  const mainAct = !running ? "start" : p.paused ? "resume" : "pause";
+  const mainLabel = !running ? "开始专注" : p.paused ? "继续" : "暂停";
+  box.innerHTML = `
+    <div class="flex items-center gap-4">
+      <div class="text-5xl font-black tabular-nums tracking-tight ${p.phase === "work" ? "text-error" : p.phase === "idle" ? "" : "text-success"}">${pomoFmt(remain)}</div>
+      <div class="flex-1 min-w-0">
+        <div class="text-xs text-base-content/60">${running ? `${st.label} · ${pomoFmt(total)}` : `下一个：专注 ${p.work_min || 25} 分钟`}</div>
+        <div class="text-xs text-base-content/60 mt-0.5">第 ${p.round || 1} 轮 · 今日完成 ${p.done_today || 0} 个 · 每 ${(p.long_every || 4)} 个长休息 ${(p.long_break_min || 15)} 分钟</div>
+      </div>
+    </div>
+    <progress class="progress progress-primary w-full mt-3" value="${pct}" max="100"></progress>
+    <div class="card-actions flex-wrap mt-2">
+      <button type="button" class="btn btn-primary btn-sm" data-pomo="${mainAct}">${mainLabel}</button>
+      <button type="button" class="btn btn-ghost btn-sm" data-pomo="skip" ${running ? "" : "disabled"}>跳过</button>
+      <button type="button" class="btn btn-ghost btn-sm" data-pomo="reset" ${running ? "" : "disabled"}>重置</button>
+    </div>`;
+}
+async function pomoAction(action) {
+  const r = await api("/api/pomodoro/action", { method: "POST", body: { action } });
+  renderPomo(r);
+  toast({ start: "🍅 开始专注", pause: "已暂停", resume: "继续", skip: "已跳过", reset: "已重置" }[action] || "已更新", "info", { id: "pomo" });
+}
+function pomoTick() {
+  if (route() !== "/machine" || !document.getElementById("mach-pomo")) return;
+  const p = window.__pomo;
+  if (!p) return;
+  const before = pomoRemain(p);
+  // 只在秒数变化时重绘，别每帧动 DOM
+  if (before !== window.__pomoLastSec) {
+    window.__pomoLastSec = before;
+    renderPomo(null);
+  }
+  // 本地走到 0：中枢最迟 10 秒后切换阶段，拉一次新状态
+  if (before <= 0 && p.phase !== "idle" && !p.paused && !window.__pomoRefetching) {
+    window.__pomoRefetching = true;
+    setTimeout(async () => {
+      try { renderPomo((await api("/api/machine")).pomodoro); } catch { /* 下次轮询再说 */ }
+      window.__pomoRefetching = false;
+    }, 10000);
+  }
+}
+if (window.__pomoTimer) clearInterval(window.__pomoTimer);
+window.__pomoTimer = setInterval(pomoTick, 1000);
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-pomo]");
+  if (!b || b.disabled) return;
+  b.disabled = true;
+  pomoAction(b.dataset.pomo).catch((ex) => toast(ex.message, "error", { id: "pomo" })).finally(() => { b.disabled = false; });
+});
 
 // ===== 空气看板（环境观察：四层结构 + ECharts）=====
 
@@ -2937,6 +3035,20 @@ async function viewSettings(me) {
       </div>
     `, "setcat-weather")}
     ${card(`
+      <h2 class="card-title text-base font-bold flex items-center gap-1.5 mb-1"><span>🍅</span> 番茄钟</h2>
+      <p class="text-xs muted mb-2">计时跑在中枢，机台页、手机、Node B 桌面屏幕（第 4 个标签页）都能看和控。阶段结束可推企业微信。</p>
+      <div class="row cols-4">
+        ${field("专注（分钟）", inputEl("pm_work", `type="number" min="1" value="${s.pomodoro?.work_min ?? 25}"`))}
+        ${field("短休息（分钟）", inputEl("pm_break", `type="number" min="1" value="${s.pomodoro?.break_min ?? 5}"`))}
+        ${field("长休息（分钟）", inputEl("pm_long", `type="number" min="1" value="${s.pomodoro?.long_break_min ?? 15}"`))}
+        ${field("每几个长休息", inputEl("pm_every", `type="number" min="1" value="${s.pomodoro?.long_every ?? 4}"`))}
+      </div>
+      <label class="label cursor-pointer justify-start gap-2 p-0">
+        <input type="checkbox" class="toggle toggle-primary toggle-sm" id="pm_notify" ${s.pomodoro?.notify !== false ? "checked" : ""}>
+        <span class="label-text text-sm">阶段结束推企业微信（🍅 番茄完成 / ☕ 休息结束）</span>
+      </label>
+    `, "setcat-pomodoro")}
+    ${card(`
       <h2 class="card-title text-base font-bold flex items-center gap-1.5 mb-1">消息通知（企业微信）</h2>
       <p class="text-sm muted">打印完成 <span id="wndelay-txt">${s.automations.notify_delay_minutes ?? 15}</span> 分钟后自动推送到微信（无配图），免费。</p>
       <div class="mt-2">
@@ -2971,6 +3083,7 @@ async function viewSettings(me) {
       actuators: (window.__ewActs || []).map((a) => ({ id: a.id, name: a.name, ref: a.ref, icon: a.icon, role: a.role })) },
     ezviz: { enabled: $("#ezon") ? $("#ezon").checked : true, app_key: $("#zk").value, app_secret: $("#zs").value, device_serial: $("#zd").value, channel: $("#zc").value, verify_code: $("#zvc")?.value || "", rotation: $("#zr")?.value || "", crop: `${$("#zc_t")?.value||0},${$("#zc_b")?.value||0},${$("#zc_l")?.value||0},${$("#zc_r")?.value||0}` },
     weather: { name: wPlace?.name || s.weather?.name || "", lat: wPlace?.lat ?? s.weather?.lat ?? 0, lon: wPlace?.lon ?? s.weather?.lon ?? 0, cold_threshold_c: Number($("#wcold")?.value || 0) },
+    pomodoro: { work_min: Math.max(1, Number($("#pm_work")?.value || 25)), break_min: Math.max(1, Number($("#pm_break")?.value || 5)), long_break_min: Math.max(1, Number($("#pm_long")?.value || 15)), long_every: Math.max(1, Number($("#pm_every")?.value || 4)), notify: $("#pm_notify") ? $("#pm_notify").checked : true },
     air: { token: $("#at").value },
     desk: { token: $("#dt")?.value || "" },
     ai: {

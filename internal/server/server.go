@@ -141,6 +141,8 @@ func New(dataDir, listen string) (*Server, error) {
 	mux.HandleFunc("/api/ewelink/status", s.auth(s.ewStatus))
 	mux.HandleFunc("/api/ewelink/switch", s.auth(s.ewSwitch))
 	mux.HandleFunc("/api/desk", s.authDesk(s.desk))
+	mux.HandleFunc("/api/pomodoro", s.authDesk(s.pomodoroStatus))
+	mux.HandleFunc("/api/pomodoro/action", s.authDesk(s.pomodoroActionHandler))
 	mux.HandleFunc("/api/machine", s.auth(s.machine))
 	mux.HandleFunc("/api/actuators/", s.authDesk(s.actuator))
 	mux.HandleFunc("/api/camera", s.authDesk(s.camera))
@@ -656,7 +658,10 @@ func (s *Server) testEzviz(w http.ResponseWriter, r *http.Request) {
 
 // ---- 机台 / 执行器 / 摄像头 / 空气 ----
 
-func (s *Server) desk(w http.ResponseWriter, r *http.Request) { s.machine(w, r) }
+// desk 供桌面观察端 / Node B 屏幕轮询：机台数据 + 番茄钟状态（屏幕本地按 server_time 走秒）。
+func (s *Server) desk(w http.ResponseWriter, r *http.Request) {
+	s.machine(w, r)
+}
 
 const AirFreshThresholdSec = 300 // 5 分钟无采样上报判定为离线
 
@@ -800,6 +805,7 @@ func (s *Server) machine(w http.ResponseWriter, r *http.Request) {
 		"actuators":   actuators,
 		"ewelink":     ewStatus,
 		"weather":     s.weatherInfo(cfg),
+		"pomodoro":    s.pomodoroView(cfg),
 		"timings": map[string]any{
 			"print_boost_minutes":  cfg.Automations.PrintBoostMinutes,
 			"cold_boost_minutes":   cfg.Automations.ColdBoostMinutes,
@@ -1398,6 +1404,7 @@ func (s *Server) automate() {
 		time.Sleep(10 * time.Second)
 		s.tickNotifications()
 		s.dailyAirPrune()
+		s.pomodoroTick()
 		if time.Since(s.lastMaintain) > time.Hour {
 			s.lastMaintain = time.Now()
 			if err := s.ew.Maintain(); err != nil {

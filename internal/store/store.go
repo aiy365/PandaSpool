@@ -164,6 +164,13 @@ type Settings struct {
 		Lon            float64 `json:"lon"`
 		ColdThresholdC float64 `json:"cold_threshold_c"` // 室外低于此温度进入低温模式
 	} `json:"weather"`
+	Pomodoro struct {
+		WorkMin      int  `json:"work_min"`       // 专注分钟
+		BreakMin     int  `json:"break_min"`      // 短休息分钟
+		LongBreakMin int  `json:"long_break_min"` // 每长休息分钟
+		LongEvery    int  `json:"long_every"`     // 每几个番茄一次长休息
+		Notify       bool `json:"notify"`         // 阶段结束推企业微信
+	} `json:"pomodoro"`
 	Automations struct {
 		BoxAlwaysOn       bool `json:"box_always_on"`
 		PrintBoostMinutes int  `json:"print_boost_minutes"`
@@ -200,6 +207,11 @@ func DefaultSettings() Settings {
 	s.Automations.ColdBoostMinutes = 20
 	s.Automations.NotifyDelayMinutes = 15
 	s.Weather.ColdThresholdC = 5
+	s.Pomodoro.WorkMin = 25
+	s.Pomodoro.BreakMin = 5
+	s.Pomodoro.LongBreakMin = 15
+	s.Pomodoro.LongEvery = 4
+	s.Pomodoro.Notify = true
 	return s
 }
 
@@ -429,6 +441,31 @@ func (s *Store) SaveSettings(in Settings) error {
 	}
 	if in.Weather.ColdThresholdC == 0 && cur.Weather.ColdThresholdC != 0 {
 		in.Weather.ColdThresholdC = cur.Weather.ColdThresholdC
+	}
+	// 番茄钟时长：没带或非法就沿用旧值，再不行给默认，别存成 0
+	if in.Pomodoro.WorkMin <= 0 {
+		in.Pomodoro.WorkMin = cur.Pomodoro.WorkMin
+	}
+	if in.Pomodoro.WorkMin <= 0 {
+		in.Pomodoro.WorkMin = 25
+	}
+	if in.Pomodoro.BreakMin <= 0 {
+		in.Pomodoro.BreakMin = cur.Pomodoro.BreakMin
+	}
+	if in.Pomodoro.BreakMin <= 0 {
+		in.Pomodoro.BreakMin = 5
+	}
+	if in.Pomodoro.LongBreakMin <= 0 {
+		in.Pomodoro.LongBreakMin = cur.Pomodoro.LongBreakMin
+	}
+	if in.Pomodoro.LongBreakMin <= 0 {
+		in.Pomodoro.LongBreakMin = 15
+	}
+	if in.Pomodoro.LongEvery <= 0 {
+		in.Pomodoro.LongEvery = cur.Pomodoro.LongEvery
+	}
+	if in.Pomodoro.LongEvery <= 0 {
+		in.Pomodoro.LongEvery = 4
 	}
 	b, err := json.Marshal(in)
 	if err != nil {

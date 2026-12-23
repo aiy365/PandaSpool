@@ -39,8 +39,7 @@ func (s *Server) tickNotifications() {
 // sendWebhookNotification 发企业微信应用消息（textcard，无配图）。
 func (s *Server) sendWebhookNotification(title string, st map[string]any) {
 	cfg := s.st.LoadSettings()
-	token, err := s.weComAccessToken(cfg)
-	if err != nil {
+	if _, err := s.weComAccessToken(cfg); err != nil {
 		log.Printf("WeCom 推送跳过（%s）: %v", title, err)
 		return
 	}
@@ -68,13 +67,24 @@ func (s *Server) sendWebhookNotification(title string, st map[string]any) {
 			"btntxt":      "查看详情",
 		},
 	}
+	if err := s.weComSend(payload); err != nil {
+		log.Printf("WeCom 发送失败: %v（%s）", err, title)
+	}
+}
+
+// weComSend 发企业微信应用消息（调用方负责拿 token 与拼 payload）。
+func (s *Server) weComSend(payload map[string]any) error {
+	cfg := s.st.LoadSettings()
+	token, err := s.weComAccessToken(cfg)
+	if err != nil {
+		return err
+	}
 	b, _ := json.Marshal(payload)
 	req, _ := http.NewRequest("POST", "https://qyapi.weixin.qq.com/cgi-bin/message/send?access_token="+token, bytes.NewReader(b))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		log.Printf("WeCom 发送失败: %v", err)
-		return
+		return err
 	}
 	defer resp.Body.Close()
 	rb, _ := io.ReadAll(resp.Body)
@@ -84,8 +94,10 @@ func (s *Server) sendWebhookNotification(title string, st map[string]any) {
 	}
 	_ = json.Unmarshal(rb, &sent)
 	if sent.ErrCode != 0 {
-		log.Printf("WeCom 发送被拒(%d): %s", sent.ErrCode, sent.ErrMsg)
-		return
+		return fmt.Errorf("被拒(%d): %s", sent.ErrCode, sent.ErrMsg)
 	}
-	log.Printf("WeCom 已发送: %s", title)
+	if t, _ := payload["textcard"].(map[string]any); t != nil {
+		log.Printf("WeCom 已发送: %v", t["title"])
+	}
+	return nil
 }
