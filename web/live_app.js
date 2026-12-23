@@ -677,7 +677,7 @@ async function viewMachine() {
     const air = d.air || {};
 
     // 易微联执行器：按设置页的执行器表渲染；状态来自实时连接推送
-    const EW_ROLES = { light: "补光灯", box_always: "仓内·常开净化器", box_print: "仓内·备用净化器", room: "仓外·净化器" };
+    const EW_ROLES = { light: "补光灯", box_always: "常开（一直开）", box_print: "打印联动（打印中开 · 结束后延时关）", room: "仓外·有人感应开" };
     const acts = Array.isArray(d.actuators) ? d.actuators : [];
     const actRow = (a) => {
       const st = a.unbound ? '<span class="badge badge-warning badge-xs">未绑定</span>'
@@ -2957,10 +2957,10 @@ async function viewSettings(me) {
         <div class="modal-box max-w-lg">
           <h3 class="font-bold text-base mb-3" id="ewpick-title">新增执行器</h3>
           <div class="row cols-2">
-            ${field("名字", inputEl("ewpick-name", `placeholder="例如：仓内·常开净化器"`))}
+            ${field("名字", inputEl("ewpick-name", `placeholder="例如：常开（一直开）"`))}
             ${field("图标（一个 emoji）", inputEl("ewpick-icon", `value="🔌"`))}
           </div>
-          ${field("角色（自动化按角色找通道）", selectEl("ewpick-role", `<option value="">仅手动</option>` + Object.entries({ light: "补光灯", box_always: "仓内·常开净化器", box_print: "仓内·备用净化器", room: "仓外·净化器（有人感应）" }).map(([k, l]) => `<option value="${k}">${l}</option>`).join("")))}
+          ${field("角色（自动化按角色找通道）", selectEl("ewpick-role", `<option value="">仅手动</option>` + Object.entries({ light: "补光灯", box_always: "常开（一直开）", box_print: "打印联动（打印中开 · 结束后延时关）", room: "仓外·有人感应开" }).map(([k, l]) => `<option value="${k}">${l}</option>`).join("")))}
           <div class="label py-1"><span class="label-text">绑定到哪个通道</span></div>
           <div id="ewpick-chans" class="max-h-60 overflow-y-auto border border-base-300 rounded-lg p-2 space-y-1 text-sm"></div>
           <div class="modal-action">
@@ -3174,7 +3174,7 @@ async function viewSettings(me) {
     toast(d.t, d.k, { id: "bambu" });
   }, "bambu");
   // ===== 易微联：状态卡 / 执行器表 / 设备列表 =====
-  const EW_ROLES = { light: "补光灯", box_always: "仓内·常开净化器", box_print: "仓内·备用净化器", room: "仓外·净化器（有人感应）" };
+  const EW_ROLES = { light: "补光灯", box_always: "常开（一直开）", box_print: "打印联动（打印中开 · 结束后延时关）", room: "仓外·有人感应开" };
   let ewActs = Array.isArray(s.ewelink.actuators) ? s.ewelink.actuators.map((a) => ({ ...a })) : [];
   let ewDevs = [];
   let ewSt = null;

@@ -247,9 +247,9 @@ type EWeLinkSettings struct {
 // Roles 是自动化认得的角色：键为 role，值为界面文案。
 var Roles = []struct{ Key, Label string }{
 	{"light", "补光灯"},
-	{"box_always", "仓内·常开空气净化器"},
-	{"box_print", "仓内·备用空气净化器"},
-	{"room", "仓外·空气净化器"},
+	{"box_always", "常开（一直开）"},
+	{"box_print", "打印联动（打印中开 · 结束后延时关）"},
+	{"room", "仓外·有人感应开"},
 }
 
 func (e *EWeLinkSettings) RoleRef(role string) string {
