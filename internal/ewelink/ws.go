@@ -340,7 +340,7 @@ func (c *Client) handleWS(m wsMsg) {
 			c.ws.deliver(m.Sequence, wsResp{Error: m.Error, Params: m.params()})
 		}
 		if m.DeviceID != "" && p != nil {
-			log.Printf("ewelink ws 回执/查询 device=%s error=%d params=%s", m.DeviceID, m.Error, paramsPreview)
+			log.Printf("ewelink ws 查询结果 device=%s error=%d", m.DeviceID, m.Error)
 			c.mergeParams(m.DeviceID, p, false)
 		}
 	case m.Action == "update":
