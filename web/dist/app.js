@@ -3200,7 +3200,7 @@ async function viewSettings(me) {
       badges.push(`<span class="badge badge-ghost badge-sm">令牌 ${d >= 0 ? Math.floor(d) + " 天" : "年龄未知"} · 满 20 天自动续期</span>`);
     }
     badges.push(ewSt.ws_connected
-      ? `<span class="badge badge-success badge-sm">实时连接已建立</span>`
+      ? `<span class="badge badge-success badge-sm" title="酷宅目前不向第三方应用推送状态，改为每 20 秒主动查询一次；自己下发的指令 1 秒内回读">实时连接已建立 · 状态每 20 秒同步</span>`
       : `<span class="badge badge-ghost badge-sm">实时连接未建立</span>`);
     if (ewSt.has_refresh) badges.push(`<span class="badge badge-ghost badge-sm">有续期令牌</span>`);
     if (ewSt.last_ok_at) badges.push(`<span class="muted text-xs">最近成功 ${fmtAgo(ewSt.last_ok_at)}</span>`);

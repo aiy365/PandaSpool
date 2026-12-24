@@ -42,6 +42,7 @@ type Server struct {
 	switchFails  map[string]int
 	lastAirPrune string
 	lastMaintain time.Time
+	stateTicks   int
 
 	notifiedPrintEnd time.Time
 
@@ -1413,6 +1414,24 @@ func (s *Server) automate() {
 		}
 		cfg := s.st.LoadSettings()
 		ew := cfg.EWeLink
+		// 酷宅不再向第三方 APPID 的实时连接推送状态：绑定过的设备每 20 秒 WS query 一次；
+		// 实时连接没建立时每 60 秒走一次 REST 全量快照兜底
+		s.stateTicks++
+		refs := []string{}
+		for _, a := range ew.Actuators {
+			if a.Ref != "" {
+				refs = append(refs, a.Ref)
+			}
+		}
+		if len(refs) > 0 {
+			if s.ew.Connected() {
+				if s.stateTicks%2 == 0 {
+					s.ew.RefreshState(refs)
+				}
+			} else if s.stateTicks%6 == 0 {
+				_, _ = s.ew.ReloadDevices()
+			}
+		}
 		if ref := ew.RoleRef("box_print"); ref != "" {
 			on := false
 			if cold, ok := s.weatherInfo(cfg)["cold"].(bool); ok && cold {

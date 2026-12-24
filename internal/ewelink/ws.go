@@ -324,6 +324,7 @@ func (c *Client) wsSession(region, token, apiKey, appid string) error {
 		}
 		var m wsMsg
 		if json.Unmarshal(data, &m) != nil {
+			log.Printf("ewelink ws 无法解析的消息: %s", truncate(string(data), 160))
 			continue
 		}
 		c.handleWS(m)
@@ -331,24 +332,32 @@ func (c *Client) wsSession(region, token, apiKey, appid string) error {
 }
 
 func (c *Client) handleWS(m wsMsg) {
+	p := m.params()
+	paramsPreview := truncate(string(m.Params), 160)
 	switch {
 	case m.Action == "":
 		if m.Sequence != "" {
 			c.ws.deliver(m.Sequence, wsResp{Error: m.Error, Params: m.params()})
 		}
-		if p := m.params(); m.DeviceID != "" && p != nil {
+		if m.DeviceID != "" && p != nil {
+			log.Printf("ewelink ws 回执/查询 device=%s error=%d params=%s", m.DeviceID, m.Error, paramsPreview)
 			c.mergeParams(m.DeviceID, p, false)
 		}
 	case m.Action == "update":
-		if p := m.params(); m.DeviceID != "" && p != nil {
+		log.Printf("ewelink ws 推送 update device=%s params=%s", m.DeviceID, paramsPreview)
+		if m.DeviceID != "" && p != nil {
 			c.mergeParams(m.DeviceID, p, true)
 		}
 	case m.Action == "sysmsg":
-		if p := m.params(); m.DeviceID != "" && p != nil {
+		log.Printf("ewelink ws 推送 sysmsg device=%s params=%s", m.DeviceID, paramsPreview)
+		if m.DeviceID != "" && p != nil {
 			if on, ok := p["online"].(bool); ok {
 				c.setOnline(m.DeviceID, on)
 			}
 		}
+	default:
+		// notify / reportSubDevice / subDevice 等目前没用，只记动作名便于排查
+		log.Printf("ewelink ws 其他消息 action=%q device=%s params=%s", m.Action, m.DeviceID, paramsPreview)
 	}
 }
 
@@ -378,7 +387,8 @@ func (c *Client) wsQuery(deviceID string) error {
 	if err != nil {
 		return err
 	}
-	c.mergeParams(deviceID, resp.Params, false)
+	// 当作"可能是外部改动"合并：与本系统刚下发的结果区分靠 selfPend
+	c.mergeParams(deviceID, resp.Params, true)
 	return nil
 }
 

@@ -156,6 +156,9 @@ func (c *Client) Tokens() Tokens {
 	return Tokens{AT: c.token, RT: c.rt, APIKey: c.apiKey, IssuedAt: c.issuedAt}
 }
 
+// Connected 实时连接是否在线（server 据此决定走 WS query 还是 REST 快照兜底）。
+func (c *Client) Connected() bool { return c.ws.connected() }
+
 // Configure 在每次保存设置后调用。账号/密码真的变了才作废内存里的 token，
 // 否则保留内存里更新的那份（避免每次保存设置都把刚续期的 token 回滚成库里的旧值）。
 func (c *Client) Configure(cfg Config) {
@@ -1105,6 +1108,12 @@ func (c *Client) Switch(ref string, on bool) error {
 		err := c.wsUpdate(deviceID, params)
 		var ae *APIError
 		if err == nil {
+			// 酷宅 2026-12 实测不再给第三方 APPID 的连接推送 update（见 ws.go）：
+			// 自己下发成功后 1 秒主动 query 一次，把真实状态拉回缓存
+			go func() {
+				time.Sleep(time.Second)
+				_ = c.wsQuery(deviceID)
+			}()
 			c.markOK()
 			return nil
 		}
@@ -1133,6 +1142,30 @@ func (c *Client) Switch(ref string, on bool) error {
 	}
 	c.markOK()
 	return nil
+}
+
+// RefreshState 对绑定过的设备逐个发 WS query 拉真实状态（1 条消息/设备，不走 HTTP）。
+// 酷宅目前不向我们的实时连接推送 update，所以外部改动（App / 物理键）靠这个每 20 秒同步一次；
+// 结果与缓存不一致且不是我们刚下发的，会记为"外部变化"（自动化让路窗口据此生效）。
+func (c *Client) RefreshState(refs []string) {
+	if !c.ws.connected() {
+		return
+	}
+	seen := map[string]bool{}
+	for _, ref := range refs {
+		id, _, err := parseRef(ref)
+		if err != nil || seen[id] {
+			continue
+		}
+		seen[id] = true
+		if err := c.wsQuery(id); err != nil {
+			var ae *APIError
+			if errors.As(err, &ae) && ae.Auth() {
+				_ = c.recover(c.tokenString())
+				return
+			}
+		}
+	}
 }
 
 func (c *Client) tokenString() string {
