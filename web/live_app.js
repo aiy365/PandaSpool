@@ -14,6 +14,9 @@ function applyTheme(theme) {
     b.innerHTML = t === 'dark' ? `<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><circle cx='12' cy='12' r='5'/><path d='M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42'/></svg>` : `<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z'></path></svg>`;
     b.setAttribute("aria-label", t === "dark" ? "切换到浅色" : "切换到深色");
   });
+  if (typeof window.__airRedrawCharts === "function") {
+    try { window.__airRedrawCharts(); } catch {}
+  }
 }
 function toggleTheme() { applyTheme(currentTheme() === "dark" ? "light" : "dark"); }
 function themeBtn() { return `<button type="button" class="btn btn-ghost btn-sm" data-theme-toggle></button>`; }
@@ -219,6 +222,7 @@ function ppIcon(name, cls = "pp-icon", size) {
     matrix: `<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/>`,
     flame: `<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>`,
     leaf: `<path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"/><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/>`,
+    wind: `<path d="M17.7 7.7a2.5 2.5 0 1 1 1.8 4.3H2"/><path d="M9.6 4.6A2 2 0 1 1 11 8H2"/><path d="M12.6 19.4A2 2 0 1 0 14 16H2"/>`,
     cog: `<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>`,
     exit: `<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/>`
   };
@@ -245,10 +249,10 @@ function renderApp(me) {
           <div tabindex="0" role="button" class="btn btn-ghost btn-sm p-1" aria-label="打开导航菜单">
             <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h8m-8 6h16" /></svg>
           </div>
-          <ul tabindex="0" class="menu menu-sm dropdown-content mt-3 z-[50] p-2 shadow-xl bg-base-100 rounded-2xl w-56 border border-base-300">
-            <li><a href="#/machine" data-p="/machine">${ppIcon("printer")} 机台</a></li>
-            <li><a href="#/air" data-p="/air">${ppIcon("leaf")} 空气</a></li>
-            <li><a href="#/settings" data-p="/settings">${ppIcon("cog")} 设置</a></li>
+          <ul tabindex="0" class="menu menu-sm dropdown-content mt-3 z-[50] p-2 shadow-xl bg-base-100 rounded-2xl w-56 border border-base-300 whitespace-nowrap">
+            <li><a href="#/machine" data-p="/machine" class="whitespace-nowrap">${ppIcon("printer")}<span>机台</span></a></li>
+            <li><a href="#/air" data-p="/air" class="whitespace-nowrap">${ppIcon("leaf")}<span>空气</span></a></li>
+            <li><a href="#/settings" data-p="/settings" class="whitespace-nowrap">${ppIcon("cog")}<span>设置</span></a></li>
           </ul>
         </div>
         
@@ -284,12 +288,28 @@ function renderApp(me) {
 
     <main class="page flex-1 w-full" id="page"></main>
   </div>`));
-  $("#out").onclick = async () => { await api("/api/logout", { method: "POST", body: {} }); boot(); };
-  root.addEventListener("click", (e) => {
-    if (e.target.closest(".nav-mobile a")) {
+  $("#out").onclick = async () => {
+    stopMachineLive();
+    stopAirLive();
+    stopSettingsLive();
+    window.__lastRoute = null;
+    await api("/api/logout", { method: "POST", body: {} });
+    boot();
+  };
+  const mobileNav = $(".nav-mobile");
+  if (mobileNav) {
+    mobileNav.addEventListener("click", (e) => {
+      const link = e.target.closest("a");
+      if (!link) return;
+      link.blur();
+      mobileNav.querySelector(".dropdown-content")?.blur();
       document.activeElement?.blur();
-    }
-  });
+      requestAnimationFrame(() => {
+        const focused = mobileNav.querySelector(":focus");
+        if (focused && typeof focused.blur === "function") focused.blur();
+      });
+    });
+  }
   window.onhashchange = () => paint(me);
   applyTheme(currentTheme());
   paint(me);
@@ -300,6 +320,29 @@ function stopMachineLive() {
     clearInterval(window.__machTimer);
     window.__machTimer = null;
   }
+  if (window.__pomoTimer) {
+    clearInterval(window.__pomoTimer);
+    window.__pomoTimer = null;
+  }
+  if (window.__pomoRefetchTimer) {
+    clearTimeout(window.__pomoRefetchTimer);
+    window.__pomoRefetchTimer = null;
+  }
+  window.__pomoRefetching = false;
+  if (window.__a1camTimer) {
+    clearInterval(window.__a1camTimer);
+    window.__a1camTimer = null;
+  }
+  window.__a1camPlaying = false;
+  const a1Img = document.getElementById("a1cam");
+  if (a1Img && a1Img.__lastURL) {
+    try { URL.revokeObjectURL(a1Img.__lastURL); } catch {}
+    a1Img.__lastURL = null;
+  }
+  if (Array.isArray(window.__ezSizeTimers)) {
+    window.__ezSizeTimers.forEach((t) => clearTimeout(t));
+    window.__ezSizeTimers = [];
+  }
   if (window.__ez) {
     try { window.__ez.stop?.(); } catch { /* kit 版本不一 */ }
     try { window.__ez.destroy?.(); } catch { /* ignore */ }
@@ -307,12 +350,27 @@ function stopMachineLive() {
   }
 }
 
-function airAgeText(ts) {
+function stopSettingsLive() {
+  if (window.__ewStatTimer) {
+    clearInterval(window.__ewStatTimer);
+    window.__ewStatTimer = null;
+  }
+  if (window.__ewRefreshTimeout) {
+    clearTimeout(window.__ewRefreshTimeout);
+    window.__ewRefreshTimeout = null;
+  }
+  document.querySelectorAll("#page dialog[open]").forEach((dlg) => {
+    try { dlg.close(); } catch {}
+  });
+}
+
+function airAgeText(ts, refNowSec) {
   let n = Number(ts);
   if (!n) return "";
   if (n > 1e12) n = Math.round(n / 1000);
-  const age = Math.round(Date.now() / 1000) - n;
-  if (age < 0) return "";
+  const now = Number(refNowSec) > 0 ? Math.round(Number(refNowSec)) : Math.round(Date.now() / 1000);
+  const age = now - n;
+  if (age < 0) return "刚刚";
   if (age < 90) return "刚刚";
   if (age < 3600) return `${Math.round(age / 60)} 分钟前`;
   if (age < 86400) return `${Math.round(age / 3600)} 小时前`;
@@ -321,21 +379,24 @@ function airAgeText(ts) {
 
 const AIR_FRESH_SECONDS = 5 * 60; // 与后端 AirFreshThresholdSec 对齐：5 分钟无上报即离线
 
-function getProbeFreshness(ts) {
+function getProbeFreshness(ts, opts = {}) {
   let n = Number(ts);
   if (!n) {
     return { isOnline: false, isLive: false, label: "探头离线", badgeCls: "badge-ghost", textCls: "text-base-content/50", ageSec: null, ageText: "无采样记录" };
   }
   if (n > 1e12) n = Math.round(n / 1000);
-  const now = Math.floor(Date.now() / 1000);
-  const ageSec = Math.max(0, now - n);
-  const ageText = airAgeText(n) || "刚刚";
+  const now = Number(opts.serverNow) > 0 ? Math.floor(Number(opts.serverNow)) : Math.floor(Date.now() / 1000);
+  const ageSec = opts.ageSec != null && !Number.isNaN(Number(opts.ageSec)) ? Math.max(0, Math.floor(Number(opts.ageSec))) : Math.max(0, now - n);
+  const ageText = airAgeText(n, now) || "刚刚";
 
-  if (ageSec <= 300) {
-    return { isOnline: true, isLive: true, label: "探头在线", badgeCls: "badge-success", textCls: "text-success", ageSec, ageText };
-  }
-  if (ageSec <= AIR_FRESH_SECONDS) {
-    return { isOnline: true, isLive: false, label: `探头在线 · ${Math.floor(ageSec / 60)} 分钟前`, badgeCls: "badge-success", textCls: "text-success", ageSec, ageText };
+  const isOnline = typeof opts.online === "boolean"
+    ? opts.online
+    : (typeof opts.isStale === "boolean" ? !opts.isStale : ageSec <= AIR_FRESH_SECONDS);
+
+  if (isOnline) {
+    const isLive = ageSec < 90;
+    const label = isLive ? "探头在线" : `探头在线 · ${Math.max(1, Math.floor(ageSec / 60))} 分钟前`;
+    return { isOnline: true, isLive, label, badgeCls: "badge-success", textCls: "text-success", ageSec, ageText };
   }
   return { isOnline: false, isLive: false, label: "探头离线 · 超过 5 分钟未更新", badgeCls: "badge-warning", textCls: "text-warning", ageSec, ageText };
 }
@@ -347,15 +408,26 @@ function navGroup(p) {
 }
 
 function paint(me) {
-  const p = route();
-  const group = navGroup(p);
+  let p = route();
+  if (p !== "/machine" && p !== "/air" && p !== "/settings") {
+    history.replaceState(null, "", "#/machine");
+    p = "/machine";
+  }
+  const navFocused = document.querySelector(".nav-mobile :focus");
+  if (navFocused && typeof navFocused.blur === "function") navFocused.blur();
 
+  if (window.__lastRoute !== p) {
+    window.__lastRoute = p;
+    window.scrollTo(0, 0);
+  }
+
+  const group = navGroup(p);
   document.querySelectorAll(".nav-desktop a").forEach((a) => {
     const on = a.dataset.group === group;
     a.classList.toggle("active", on);
   });
   document.querySelectorAll(".nav-mobile a").forEach((a) => {
-    const on = p.startsWith(a.dataset.p) && (a.dataset.p !== "/" || p === "/");
+    const on = p === a.dataset.p;
     a.classList.toggle("active", on);
     a.classList.toggle("menu-active", on);
   });
@@ -363,11 +435,14 @@ function paint(me) {
   $("#page")?.classList.remove("page-wide");
   if (p !== "/machine") stopMachineLive();
   if (p !== "/air") stopAirLive();
+  if (p !== "/settings") stopSettingsLive();
+
+  const gen = (window.__routeGen = (window.__routeGen || 0) + 1);
   const run = () => {
-    if (p === "/machine") return viewMachine();
-    if (p === "/air") return viewAir();
-    if (p === "/settings") return viewSettings(me);
-    return viewMachine();
+    if (p === "/machine") return viewMachine(gen);
+    if (p === "/air") return viewAir(gen);
+    if (p === "/settings") return viewSettings(me, gen);
+    return viewMachine(gen);
   };
   Promise.resolve(run()).catch(pageError);
 }
@@ -453,12 +528,12 @@ function statCard({
       </div>
     `;
   } else if (sub) {
-    auxHtml = `<div class="pp-kpi-aux"><div class="pp-kpi-aux-row"><span class="truncate">${sub}</span></div></div>`;
+    auxHtml = `<div class="pp-kpi-aux"><div class="pp-kpi-aux-row"><span class="truncate">${esc(sub)}</span></div></div>`;
   }
 
   let footerHtml = "";
   if (meta) {
-    footerHtml = `<div class="pp-kpi-footer"><span class="truncate">${meta}</span></div>`;
+    footerHtml = `<div class="pp-kpi-footer"><span class="truncate">${esc(meta)}</span></div>`;
   }
 
   const inner = `
@@ -466,7 +541,7 @@ function statCard({
       <div>
         <div class="pp-kpi-header">
           <span class="pp-kpi-title">${icon ? `<span class="opacity-80 inline-flex items-center">${icon}</span>` : ""}<span>${esc(title)}</span></span>
-          ${badge ? `<span class="badge badge-xs ${badge.cls || 'badge-ghost'} font-medium">${badge.text}</span>` : ""}
+          ${badge ? `<span class="badge badge-xs ${badge.cls || 'badge-ghost'} font-medium">${esc(badge.text)}</span>` : ""}
         </div>
         ${status ? `<div class="pp-kpi-status ${statusCls}">${esc(status)}</div>` : ""}
         <div class="pp-kpi-body">
@@ -484,7 +559,19 @@ function statCard({
 }
 
 
-async function viewMachine() {
+function sizeEzStage() {
+  const ezStage = document.getElementById("ezviz");
+  const cfg = window.__ezCfg;
+  if (!ezStage || !ezStage.isConnected || !cfg) return;
+  const a = ezvizDisplayAspect(cfg);
+  ["position", "left", "top", "margin"].forEach((p) => ezStage.style.removeProperty(p));
+  ezStage.style.width = "100%";
+  ezStage.style.height = "auto";
+  ezStage.style.aspectRatio = String(Math.round(a * 10000) / 10000);
+  ezStage.style.maxHeight = "none";
+}
+
+async function viewMachine(gen) {
   if (!$("#mach")) pageLoading("正在连接机台…");
   // 视频栏显示什么：萤石（设置里可关）+ A1 局域网摄像头；两者都没有就整栏去掉，主栏占满
   const shellFlags = (d) => ({ ez: !!(d?.ezviz?.enabled && d?.ezviz?.configured), a1: !!(d?.bambu?.lan) });
@@ -512,7 +599,7 @@ async function viewMachine() {
               </h2>
               <div class="flex items-center gap-2">
                 <span class="badge badge-xs badge-ghost">快照 2.5s</span>
-                <span class="badge badge-xs" id="a1cam-light">补光灯 --</span>
+                <span class="badge badge-xs" id="a1cam-light">内置灯 --</span>
                 <button type="button" class="btn btn-xs btn-primary gap-1" id="a1cam-play">▶ 播放快照</button>
                 <button type="button" class="btn btn-xs btn-ghost" id="a1cam-stop" style="display:none">停止</button>
               </div>
@@ -559,7 +646,6 @@ async function viewMachine() {
       <div id="mach-top-card"></div>
       <div id="mach-ew-alert"></div>
 
-      <!-- 中层双栏：智能插座联动 + 空气探头 -->
       <!-- 左栏中部：空气探头 + 插座联动（左栏较窄，上下堆叠保证磁贴不挤） -->
       <div class="space-y-5">
         ${card(`
@@ -601,32 +687,12 @@ async function viewMachine() {
       ${card(`
             <div class="flex items-center justify-between border-b border-base-300/60 pb-3 mb-3">
               <h2 class="card-title text-base flex items-center gap-2">
-                <span>💡</span><span>补光与控制面板</span>
+                <span>💡</span><span>外接机箱照明（易微联）</span>
               </h2>
-              <span class="badge badge-ghost badge-sm text-xs">机箱照明</span>
+              <span class="badge badge-ghost badge-sm text-xs">易微联继电器</span>
             </div>
             <div class="py-1" id="mach-light"></div>
-            <!-- 增加设备控制与链路遥测密度，去除空洞感 -->
-            <div class="p-3 bg-base-200/50 rounded-xl border border-base-300/60 text-xs space-y-2 mt-2">
-              <div class="font-semibold text-base-content flex items-center justify-between">
-                <span class="flex items-center gap-1"><span>📡</span><span>中枢通讯链路</span></span>
-                <span class="badge badge-success badge-xs">在线</span>
-              </div>
-              <div class="grid grid-cols-2 gap-2 pt-1 border-t border-base-300/50 text-[11px]">
-                <div>
-                  <span class="text-base-content/50 block">拓竹局域链路:</span>
-                  <span class="font-mono font-medium text-base-content/80">MQTT 8883 直连</span>
-                </div>
-                <div>
-                  <span class="text-base-content/50 block">视频推流鉴权:</span>
-                  <span class="font-mono font-medium text-base-content/80">萤石 OpenCloud</span>
-                </div>
-              </div>
-            </div>
-            <div class="p-3 bg-base-200/30 rounded-xl border border-base-300/40 text-[11px] text-base-content/60 space-y-1">
-              <div class="font-medium text-base-content/75">• 首层排查：开启顶部补光灯可消除阴影。</div>
-              <div class="font-medium text-base-content/75">• 延时说明：推流采用 FLV 低延时协议 (1~2秒)。</div>
-            </div>
+            <div id="mach-comms" class="space-y-2 mt-2"></div>
           `)}
       </div>
       </div>
@@ -671,24 +737,49 @@ async function viewMachine() {
   const draw = async () => {
     let d;
     try { d = await api("/api/machine"); }
-    catch (ex) { toast(ex.message, "error", { id: "mach" }); if (!$("#mach")) pageError(ex); return; }
+    catch (ex) {
+      if (gen && gen !== window.__routeGen) return;
+      toast(ex.message, "error", { id: "mach" });
+      if (!$("#mach")) pageError(ex);
+      return;
+    }
+    if ((gen && gen !== window.__routeGen) || route() !== "/machine") return;
     ensureShell(d);
     const b = d.bambu || {};
     const air = d.air || {};
+    const ez = d.ezviz || {};
+    const wx = d.weather || {};
+    const timings = d.timings || {};
+    const isCold = !!wx.cold;
+    const coldMin = timings.cold_boost_minutes ?? 20;
+    const printMin = timings.print_boost_minutes ?? 10;
 
-    // 易微联执行器：按设置页的执行器表渲染；状态来自实时连接推送
-    const EW_ROLES = { light: "补光灯", box_always: "常开（一直开）", box_print: "打印联动（打印中开 · 结束后延时关）", room: "仓外·有人感应开" };
+    // 易微联执行器：按设置页的执行器表渲染；低温模式时动态反映 box_print 策略
+    const boxPrintLabel = isCold
+      ? `低温联动（打印中关 · 结束后排风 ${coldMin} 分钟）`
+      : `打印联动（打印中开 · 结束后延时 ${printMin} 分钟关）`;
+    const EW_ROLES = {
+      light: "外接机箱照明",
+      box_always: "常开（一直开）",
+      box_print: boxPrintLabel,
+      room: "仓外·有人感应开",
+    };
+    const DEFAULT_BOX_PRINT_NAME = "打印联动（打印中开 · 结束后延时关）";
     const acts = Array.isArray(d.actuators) ? d.actuators : [];
     const actRow = (a) => {
+      const dispName = (a.role === "box_print" && a.name === DEFAULT_BOX_PRINT_NAME) ? "仓内联动排风" : (a.name || "执行器");
       const st = a.unbound ? '<span class="badge badge-warning badge-xs">未绑定</span>'
         : a.missing ? `<span class="badge badge-warning badge-xs">${d.ewelink?.logged_in ? "账号里找不到" : "未登录"}</span>`
         : a.online ? `<span class="badge ${a.on ? "badge-primary" : "badge-ghost"} badge-xs">${a.on ? "开" : "关"}</span>`
         : '<span class="badge badge-error badge-outline badge-xs">离线</span>';
-      const role = a.role ? `<span class="badge badge-ghost badge-xs">${esc(EW_ROLES[a.role] || a.role)}</span>` : "";
+      const roleCls = (a.role === "box_print" && isCold) ? "badge-info badge-outline" : "badge-ghost";
+      const role = (a.role && dispName !== EW_ROLES[a.role])
+        ? `<span class="badge ${roleCls} badge-xs">${esc(EW_ROLES[a.role] || a.role)}</span>`
+        : "";
       return `<div class="form-control mb-1.5 p-2 rounded-lg bg-base-200/40 border border-base-300">
         <label class="label cursor-pointer p-0 w-full flex justify-between items-center gap-2">
-          <span class="label-text text-sm font-medium flex items-center gap-1.5 flex-wrap"><span>${esc(a.icon || "🔌")}</span><span>${esc(a.name)}</span>${role}${st}</span>
-          <input type="checkbox" class="toggle toggle-primary toggle-sm" data-act="${esc(a.id)}" ${a.on ? "checked" : ""} ${a.unbound || a.missing ? "disabled" : ""}>
+          <span class="label-text text-sm font-medium flex items-center gap-1.5 flex-wrap min-w-0"><span>${esc(a.icon || "🔌")}</span><span>${esc(dispName)}</span>${role}${st}</span>
+          <input type="checkbox" class="toggle toggle-primary toggle-sm shrink-0" aria-label="切换 ${esc(dispName)}" data-act="${esc(a.id)}" ${a.on ? "checked" : ""} ${a.unbound || a.missing ? "disabled" : ""}>
         </label>
       </div>`;
     };
@@ -702,8 +793,50 @@ async function viewMachine() {
     if (lightBox) {
       const light = acts.filter((a) => a.role === "light");
       lightBox.innerHTML = light.length ? light.map(actRow).join("")
-        : '<p class="muted text-xs">补光灯还没绑定：到 <a href="#/settings" class="link link-hover">设置 → 易微联</a> 新增一个角色为「补光灯」的执行器。</p>';
+        : '<p class="muted text-xs">外接机箱照明（易微联）还没绑定：与打印机内置补光灯独立，可到 <a href="#/settings" class="link link-hover text-primary">设置 → 易微联</a> 新增一个角色为「补光灯」的执行器。</p>';
     }
+
+    // 中枢通讯链路与提示：动态反映真实配置（萤石开关 + 拓竹 LAN/云端状态）
+    const commsBox = document.getElementById("mach-comms");
+    if (commsBox) {
+      const bambuLinkText = b.lan
+        ? (b.connected ? "局域网 MQTT 8883 直连" : "局域网 MQTT 直连（未连接）")
+        : (b.connected ? "拓竹云端 MQTT" : "未连接");
+      const ezEnabled = !!ez.enabled;
+      const ezConfigured = !!ez.configured;
+      const ezLabel = !ezEnabled ? "萤石视频监控:" : (ezConfigured ? "视频推流鉴权:" : "萤石视频监控:");
+      const ezVal = !ezEnabled ? "已关闭（单栏布局）" : (ezConfigured ? "萤石 OpenCloud" : "未配置密钥");
+      const linkOnline = !!b.connected;
+      const tips = [
+        `<div class="font-medium text-base-content/75">• 首层排查：开启机箱照明可消除喷嘴与首层阴影。</div>`,
+      ];
+      if (ezEnabled && ezConfigured) {
+        tips.push(`<div class="font-medium text-base-content/75">• 延时说明：萤石推流采用 HLS/FLV 低延时协议，默认待机节约带宽。</div>`);
+      } else if (b.lan) {
+        tips.push(`<div class="font-medium text-base-content/75">• 局域网画面：A1 内置摄像头支持按需拉取 2.5 秒间隔实时快照。</div>`);
+      }
+      commsBox.innerHTML = `
+        <div class="p-3 bg-base-200/50 rounded-xl border border-base-300/60 text-xs space-y-2">
+          <div class="font-semibold text-base-content flex items-center justify-between gap-2">
+            <span class="flex items-center gap-1"><span>📡</span><span>中枢通讯链路</span></span>
+            <span class="badge ${linkOnline ? "badge-success" : "badge-warning"} badge-xs">${linkOnline ? "在线" : "待连接"}</span>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-base-300/50 text-[11px]">
+            <div>
+              <span class="text-base-content/50 block">拓竹通讯链路:</span>
+              <span class="font-mono font-medium text-base-content/80">${esc(bambuLinkText)}</span>
+            </div>
+            <div>
+              <span class="text-base-content/50 block">${esc(ezLabel)}</span>
+              <span class="font-mono font-medium text-base-content/80">${esc(ezVal)}</span>
+            </div>
+          </div>
+        </div>
+        <div class="p-3 bg-base-200/30 rounded-xl border border-base-300/40 text-[11px] text-base-content/60 space-y-1">
+          ${tips.join("")}
+        </div>`;
+    }
+
     const alertBox = document.getElementById("mach-ew-alert");
     if (alertBox) {
       const ew = d.ewelink || {};
@@ -713,7 +846,6 @@ async function viewMachine() {
       } else if (ew.configured && !ew.logged_in) {
         html = `<div role="alert" class="alert alert-warning mb-4 text-sm"><span>易微联还没有可用令牌，插座开关不会动。</span><a href="#/settings" class="btn btn-xs btn-outline ml-auto shrink-0">去登录</a></div>`;
       } else if (ew.logged_in && !ew.ws_connected && (ew.ws_down_sec || 0) > 60) {
-        // 刚连上/刚重登的几秒钟连不上是正常过渡，断开超过 1 分钟才提示
         const mins = Math.round((ew.ws_down_sec || 0) / 60);
         html = `<div role="alert" class="alert alert-info mb-4 text-xs"><span>易微联实时连接已断开约 ${mins} 分钟，正在自动重连；期间状态可能不是最新。</span></div>`;
       }
@@ -722,9 +854,8 @@ async function viewMachine() {
     // 天气模式角标：室外气温 + 当前净化策略
     const wxBox = document.getElementById("mach-weather");
     if (wxBox) {
-      const w = d.weather || {};
-      wxBox.innerHTML = (w.configured && w.temp != null)
-        ? `<span class="badge ${w.cold ? "badge-info" : "badge-ghost"} badge-xs" title="${esc(w.mode || "")}">🌤 ${Number(w.temp).toFixed(1)}°C · ${w.cold ? "低温模式" : "常温"}</span>`
+      wxBox.innerHTML = (wx.configured && wx.temp != null)
+        ? `<span class="badge ${wx.cold ? "badge-info" : "badge-ghost"} badge-xs" title="${esc(wx.mode || "")}">🌤 ${Number(wx.temp).toFixed(1)}°C · ${wx.cold ? "低温模式" : "常温"}</span>`
         : "";
     }
     renderPomo(d.pomodoro);
@@ -745,13 +876,13 @@ async function viewMachine() {
     if (lightBadge && d.bambu) {
       const cl = d.bambu.chamber_light;
       if (cl === undefined || cl === null) {
-        lightBadge.textContent = "补光灯 --";
+        lightBadge.textContent = "内置灯 --";
         lightBadge.className = "badge badge-xs badge-ghost";
       } else if (cl) {
-        lightBadge.textContent = "补光灯 开";
+        lightBadge.textContent = "内置灯 开";
         lightBadge.className = "badge badge-xs badge-success";
       } else {
-        lightBadge.textContent = "补光灯 关";
+        lightBadge.textContent = "内置灯 关";
         lightBadge.className = "badge badge-xs badge-ghost";
       }
     }
@@ -831,7 +962,6 @@ async function viewMachine() {
       window.__a1camFails = 0;
       if (a1PlayBtn) { a1PlayBtn.style.display = "none"; }
       if (a1StopBtn) { a1StopBtn.style.display = ""; }
-      const img = document.getElementById("a1cam");
       const ph = document.getElementById("a1cam-ph");
       if (ph) {
         ph.innerHTML = `<span class="loading loading-spinner loading-sm text-primary"></span><div class="text-xs text-base-content/60">正在拉取 A1 快照…</div>`;
@@ -844,25 +974,21 @@ async function viewMachine() {
     if (a1PlayBtn) a1PlayBtn.onclick = startA1Cam;
     if (a1StopBtn) a1StopBtn.onclick = stopA1Cam;
 
-    // 如果未激活播放，确保定时器处于关闭状态
     if (!window.__a1camPlaying && window.__a1camTimer) {
       stopA1Cam();
     }
+
     // 萤石监控舞台宽高比自适应真实画面（按旋转与裁剪计算）
-    const sizeEzStage = () => {
-      const ezStage = document.getElementById("ezviz");
-      if (!ezStage || !ezStage.isConnected || !d.ezviz) return;
-      const a = ezvizDisplayAspect(d.ezviz);
-      ["position", "left", "top", "margin"].forEach((p) => ezStage.style.removeProperty(p));
-      ezStage.style.width = "100%";
-      ezStage.style.height = "auto";
-      ezStage.style.aspectRatio = String(Math.round(a * 10000) / 10000);
-      ezStage.style.maxHeight = "none";
-    };
+    window.__ezCfg = d.ezviz;
+    if (Array.isArray(window.__ezSizeTimers)) {
+      window.__ezSizeTimers.forEach((t) => clearTimeout(t));
+    }
     sizeEzStage();
     requestAnimationFrame(() => sizeEzStage());
-    setTimeout(() => sizeEzStage(), 400);
-    setTimeout(() => sizeEzStage(), 1200);
+    window.__ezSizeTimers = [
+      setTimeout(() => sizeEzStage(), 400),
+      setTimeout(() => sizeEzStage(), 1200),
+    ];
     if (!window.__machResizeHooked) {
       window.__machResizeHooked = true;
       window.addEventListener("resize", () => { sizeEzStage(); });
@@ -913,7 +1039,7 @@ async function viewMachine() {
       }
     } else if (isPaused) {
       statTitle = "已暂停";
-      statDesc = `进度 ${b.progress ?? "—"}% · 剩余 ${formatTime(b.remaining)}`;
+      statDesc = `进度 ${esc(b.progress ?? "—")}% · 剩余 ${formatTime(b.remaining)}`;
     } else if (isFailed) {
       statTitle = "异常中断";
       statDesc = "打印中止或发生故障";
@@ -921,6 +1047,7 @@ async function viewMachine() {
       statTitle = "待机就绪";
       statDesc = "设备就绪 · 随时可开印";
     }
+    const prog = Math.min(100, Math.max(0, Number(b.progress) || 0));
 
     $("#mach-top-card").innerHTML = `
       <div class="card bg-base-100 shadow-sm border border-base-300/80 p-5">
@@ -930,18 +1057,18 @@ async function viewMachine() {
               🖨️
             </div>
             <div>
-              <h1 class="text-xl font-bold tracking-tight text-base-content flex items-center gap-2">
+              <h1 class="text-xl font-bold tracking-tight text-base-content flex flex-wrap items-center gap-2">
                 <span>拓竹 Bambu Lab A1</span>
                 <span class="badge badge-primary badge-outline badge-sm">A1 Series</span>
               </h1>
-              <div class="flex items-center gap-2 text-xs text-base-content/60 mt-0.5">
+              <div class="flex flex-wrap items-center gap-2 text-xs text-base-content/60 mt-0.5">
                 ${b.connected ? '<span class="text-success flex items-center gap-1"><span class="pulse-dot bg-success"></span>MQTT 已连接</span>' : '<span class="text-error flex items-center gap-1">○ 未连接</span>'}
                 <span>·</span>
                 <span>${statTitle}</span>
-                ${b.print_boost_active ? (statTitle.includes("完成") ? '<span>·</span><span class="text-info font-medium">🌪️ 仓内10分钟空气循环中</span>' : '<span>·</span><span class="text-warning">🌪️ 强化排风开启</span>') : ''}
+                ${b.print_boost_active ? (statTitle.includes("完成") ? `<span>·</span><span class="text-info font-medium">🌪️ 仓内${esc(isCold ? coldMin : printMin)}分钟空气循环中</span>` : '<span>·</span><span class="text-warning">🌪️ 强化排风开启</span>') : ''}
                 ${b.chamber_light === undefined || b.chamber_light === null ? '' : (b.chamber_light
-                  ? '<span>·</span><span class="text-amber-400">💡 补光灯 开</span>'
-                  : '<span>·</span><span class="text-base-content/40">💡 补光灯 关</span>')}
+                  ? '<span>·</span><span class="text-amber-400">💡 内置补光灯 开</span>'
+                  : '<span>·</span><span class="text-base-content/40">💡 内置补光灯 关</span>')}
               </div>
             </div>
           </div>
@@ -949,7 +1076,7 @@ async function viewMachine() {
 
         <div class="grid grid-cols-1 md:grid-cols-12 gap-5 items-center">
           <!-- 任务信息与进度 (7 cols) -->
-          <div class="md:col-span-7 space-y-3">
+          <div class="md:col-span-7 space-y-3 min-w-0">
             <div>
               <div class="text-xs text-base-content/50 font-medium">当前打印任务</div>
               <div class="text-base sm:text-lg font-bold text-base-content truncate mt-0.5" title="${esc(b.subtask || b.job || '待机中')}">
@@ -959,16 +1086,16 @@ async function viewMachine() {
             </div>
 
             <div class="space-y-1.5 bg-base-200/50 p-3 rounded-xl border border-base-300/60">
-              <div class="flex justify-between items-center text-xs font-semibold">
-                <span class="text-primary font-mono">${b.progress ?? 0}% 完成</span>
+              <div class="flex flex-wrap justify-between items-center gap-1 text-xs font-semibold">
+                <span class="text-primary font-mono">${prog}% 完成</span>
                 <span class="text-base-content/60 font-mono">${statDesc}</span>
               </div>
               <div class="progress-hardware">
-                <div class="progress-hardware-fill" style="width: ${b.progress ?? 0}%"></div>
+                <div class="progress-hardware-fill" style="width: ${prog}%"></div>
               </div>
               <div class="text-[11px] text-base-content/50 pt-1 flex items-center justify-between">
-                <span>层数：${b.layer ?? "—"} / ${b.total_layer ?? "—"}</span>
-                <span>速度模式：${spdStr || "标准 100%"}</span>
+                <span>层数：${esc(b.layer ?? "—")} / ${esc(b.total_layer ?? "—")}</span>
+                <span>速度模式：${esc(spdStr || "标准 100%")}</span>
               </div>
             </div>
           </div>
@@ -995,21 +1122,30 @@ async function viewMachine() {
       </div>
     `;
 
-    let airTs = Number(air.ts);
-    if (airTs > 1e12) airTs /= 1000;
-    const stale = airTs ? (Date.now() / 1000 - airTs) > 15 * 60 : false;
-    const airPm = air.pm25;
+    const airFresh = getProbeFreshness(air.ts, {
+      serverNow: d.server_time,
+      ageSec: air.age_sec,
+      online: air.online,
+      isStale: air.is_stale,
+    });
+    const airPm = air.pm25 != null && !Number.isNaN(Number(air.pm25)) ? Number(air.pm25) : null;
+    const airFooterHtml = !air.ts
+      ? "暂无探头数据"
+      : (airFresh.isOnline
+          ? `● 探头在线 · 更新于 ${esc(airFresh.ageText)}`
+          : `○ 探头离线 · 最后上报 ${esc(airFresh.ageText)}（超过 5 分钟未更新）`);
+
     $("#mach-air").innerHTML = `
-      <div class="grid grid-cols-3 gap-2.5 my-1">
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 my-1">
         <div class="metric-tile text-center flex flex-col justify-between py-2.5">
           <div class="text-[11px] text-base-content/60 font-medium">💨 PM2.5</div>
-          <div class="metric-val-big ${airPm != null && airPm <= 35 ? 'text-success' : (airPm <= 75 ? 'text-warning' : 'text-error')} my-1">${air.pm25 ?? "—"}<span class="metric-val-unit">µg/m³</span></div>
-          <div class="text-[10px] text-base-content/50">${airPm != null ? (airPm <= 35 ? '优良状态' : (airPm <= 75 ? '高于自定提醒值' : '颗粒物超标')) : '等待遥测'}</div>
+          <div class="metric-val-big ${airPm != null ? (airPm <= 35 ? 'text-success' : (airPm <= 75 ? 'text-warning' : 'text-error')) : 'text-base-content'} my-1">${esc(air.pm25 ?? "—")}<span class="metric-val-unit">µg/m³</span></div>
+          <div class="text-[10px] text-base-content/50">${airPm != null ? (airPm <= 35 ? '优良状态' : (airPm <= 75 ? '高于自定提醒值' : '颗粒物超标')) : (airFresh.isOnline ? '等待遥测' : '探头离线')}</div>
         </div>
         <div class="metric-tile text-center flex flex-col justify-between py-2.5">
           <div class="text-[11px] text-base-content/60 font-medium">🌡️ 车间温湿度</div>
-          <div class="metric-val-big text-base-content my-1">${air.t_c ?? "—"}<span class="metric-val-unit">℃</span></div>
-          <div class="text-[10px] text-base-content/50 font-mono">相对湿度 ${air.rh ?? "—"}%</div>
+          <div class="metric-val-big text-base-content my-1">${esc(air.t_c ?? "—")}<span class="metric-val-unit">℃</span></div>
+          <div class="text-[10px] text-base-content/50 font-mono">相对湿度 ${esc(air.rh ?? "—")}%</div>
         </div>
         <div class="metric-tile text-center flex flex-col justify-between py-2.5">
           <div class="text-[11px] text-base-content/60 font-medium">👤 毫米波雷达</div>
@@ -1017,7 +1153,7 @@ async function viewMachine() {
           <div class="text-[10px] text-base-content/50 font-mono">动态感应</div>
         </div>
       </div>
-      <div class="text-xs ${stale ? "text-warning" : "text-base-content/50"} mt-2 text-right">${air.ts ? `探头 ${esc(airAgeText(air.ts))}${stale ? " (超过 15 分钟未更新)" : ""}` : "暂无探头数据"}</div>
+      <div class="text-xs ${!air.ts ? "text-base-content/50" : (airFresh.isOnline ? "text-base-content/50" : "text-warning")} mt-2 text-right">${airFooterHtml}</div>
     `;
 
     if (d.ezviz?.enabled && d.ezviz?.configured && $("#ezviz")) {
@@ -1032,21 +1168,18 @@ async function viewMachine() {
             const cam = await api("/api/camera");
             const ezvizDiv = document.getElementById("ezviz");
             const ezW = ezvizDiv.clientWidth;
-            const rot = d.ezviz?.rotation || "0";
+            const curEz = window.__ezCfg || d.ezviz || {};
+            const rot = curEz.rotation || "0";
             const isPortrait = (rot === "90" || rot === "-90");
             
-            const cropVals = (d.ezviz?.crop || "0,0,0,0").split(",").map(x => Number(x) || 0);
+            const cropVals = (curEz.crop || "0,0,0,0").split(",").map(x => Number(x) || 0);
             const cT = Math.max(0, Math.min(99, cropVals[0]));
             const cB = Math.max(0, Math.min(99, cropVals[1]));
             const cL = Math.max(0, Math.min(99, cropVals[2]));
             const cR = Math.max(0, Math.min(99, cropVals[3]));
-            const fW = 1 - (cL + cR) / 100;
-            const fH = 1 - (cT + cB) / 100;
+            const fW = Math.max(0.05, 1 - (cL + cR) / 100);
+            const fH = Math.max(0.05, 1 - (cT + cB) / 100);
             
-            const baseAspect = ezvizDisplayAspect(d.ezviz);
-            const cropAspect = baseAspect;
-            // 占位尺寸由 sizeEzStage 决定（绝对定位 + 底边与左栏齐平），这里只读
-            // 取实际渲染尺寸；不要改写 position，否则播放时占位会跳回文档流
             const displayH = ezvizDiv.clientHeight;
             ezvizDiv.style.overflow = "hidden";
             
@@ -1103,7 +1236,7 @@ async function viewMachine() {
             
             const iframeSrc = `https://open.ys7.com/ezopen/h5/iframe?url=${encodeURIComponent(cam.url)}&accessToken=${encodeURIComponent(cam.accessToken)}&autoplay=1&audio=0`;
             $("#ezviz-sub").innerHTML = `<iframe src="${iframeSrc}" width="100%" height="100%" frameborder="0" allowfullscreen></iframe>`;
-            window.__ez = { stop: () => { $("#ezviz-sub").innerHTML = ""; } };
+            window.__ez = { stop: () => { if ($("#ezviz-sub")) $("#ezviz-sub").innerHTML = ""; } };
             
             playBtn.textContent = "▶ 播放中";
             playBtn.disabled = false;
@@ -1130,34 +1263,39 @@ async function viewMachine() {
         };
       }
     }
-
   };
+
   await draw();
-    if (window.__machTimer) clearInterval(window.__machTimer);
-    window.__machTimer = setInterval(() => {
-      if (route() !== "/machine" || document.hidden) return;
-      draw();
-    }, 15000);
+  if ((gen && gen !== window.__routeGen) || route() !== "/machine") return;
+  if (window.__machTimer) clearInterval(window.__machTimer);
+  window.__machTimer = setInterval(() => {
+    if (route() !== "/machine" || document.hidden) return;
+    draw();
+  }, 15000);
+  if (window.__pomoTimer) clearInterval(window.__pomoTimer);
+  window.__pomoTimer = setInterval(pomoTick, 1000);
 }
 
 // ===== 番茄钟：中枢跑状态机，页面只负责走秒和按钮 =====
 // p = /api/machine 的 pomodoro：{phase, paused, ends_at, remaining, total, server_time, round, done_today, ...}
 function pomoRemain(p) {
-  if (!p || p.phase === "idle") return 0;
-  if (p.paused) return p.remaining || 0;
-  const offset = (p.server_time || 0) - window.__pomoLocalTs; // 服务器时间 - 本地时间
+  if (!p || !p.phase || p.phase === "idle") return 0;
+  if (p.paused) return Math.max(0, Number(p.remaining) || 0);
+  if (!Number(p.ends_at)) return Math.max(0, Number(p.remaining) || 0);
+  const hasCal = Number(p.server_time) > 0 && Number(window.__pomoLocalTs) > 0;
+  const offset = hasCal ? (Number(p.server_time) - window.__pomoLocalTs) : 0; // 服务器时间 - 本地时间
   const nowSrv = Date.now() / 1000 + offset;
-  return Math.max(0, Math.round(p.ends_at - nowSrv));
+  return Math.max(0, Math.round(Number(p.ends_at) - nowSrv));
 }
 function pomoFmt(sec) {
   sec = Math.max(0, sec | 0);
   return String(Math.floor(sec / 60)).padStart(2, "0") + ":" + String(sec % 60).padStart(2, "0");
 }
 const POMO_STYLE = {
-  work: { label: "专注", badge: "badge-error", bar: "bg-error" },
-  break: { label: "短休息", badge: "badge-success", bar: "bg-success" },
-  long_break: { label: "长休息", badge: "badge-info", bar: "bg-info" },
-  idle: { label: "待开始", badge: "badge-ghost", bar: "bg-primary" },
+  work: { label: "专注", badge: "badge-error", prog: "progress-error" },
+  break: { label: "短休息", badge: "badge-success", prog: "progress-success" },
+  long_break: { label: "长休息", badge: "badge-info", prog: "progress-info" },
+  idle: { label: "待开始", badge: "badge-ghost", prog: "progress-primary" },
 };
 function renderPomo(p) {
   const box = document.getElementById("mach-pomo");
@@ -1169,7 +1307,8 @@ function renderPomo(p) {
   p = window.__pomo || { phase: "idle" };
   const st = POMO_STYLE[p.phase] || POMO_STYLE.idle;
   const remain = pomoRemain(p);
-  const total = p.total || 1;
+  if (p) window.__pomoLastSec = remain;
+  const total = Math.max(1, Number(p.total) || 1);
   const pct = p.phase === "idle" ? 0 : Math.min(100, Math.max(0, Math.round((1 - remain / total) * 100)));
   const badge = document.getElementById("mach-pomo-badge");
   if (badge) {
@@ -1180,14 +1319,14 @@ function renderPomo(p) {
   const mainAct = !running ? "start" : p.paused ? "resume" : "pause";
   const mainLabel = !running ? "开始专注" : p.paused ? "继续" : "暂停";
   box.innerHTML = `
-    <div class="flex items-center gap-4">
-      <div class="text-5xl font-black tabular-nums tracking-tight ${p.phase === "work" ? "text-error" : p.phase === "idle" ? "" : "text-success"}">${pomoFmt(remain)}</div>
+    <div class="flex flex-wrap sm:flex-nowrap items-center gap-3 sm:gap-4">
+      <div class="text-4xl sm:text-5xl font-black tabular-nums tracking-tight ${p.phase === "work" ? "text-error" : p.phase === "idle" ? "" : "text-success"}">${pomoFmt(remain)}</div>
       <div class="flex-1 min-w-0">
-        <div class="text-xs text-base-content/60">${running ? `${st.label} · ${pomoFmt(total)}` : `下一个：专注 ${p.work_min || 25} 分钟`}</div>
-        <div class="text-xs text-base-content/60 mt-0.5">第 ${p.round || 1} 轮 · 今日完成 ${p.done_today || 0} 个 · 每 ${(p.long_every || 4)} 个长休息 ${(p.long_break_min || 15)} 分钟</div>
+        <div class="text-xs text-base-content/60">${running ? `${esc(st.label)} · ${pomoFmt(total)}` : `下一个：专注 ${esc(p.work_min || 25)} 分钟`}</div>
+        <div class="text-xs text-base-content/60 mt-0.5">第 ${esc(p.round || 1)} 轮 · 今日完成 ${esc(p.done_today || 0)} 个 · 每 ${esc(p.long_every || 4)} 个长休息 ${esc(p.long_break_min || 15)} 分钟</div>
       </div>
     </div>
-    <progress class="progress progress-primary w-full mt-3" value="${pct}" max="100"></progress>
+    <progress class="progress ${st.prog} w-full mt-3" value="${pct}" max="100"></progress>
     <div class="card-actions flex-wrap mt-2">
       <button type="button" class="btn btn-primary btn-sm" data-pomo="${mainAct}">${mainLabel}</button>
       <button type="button" class="btn btn-ghost btn-sm" data-pomo="skip" ${running ? "" : "disabled"}>跳过</button>
@@ -1209,17 +1348,28 @@ function pomoTick() {
     window.__pomoLastSec = before;
     renderPomo(null);
   }
-  // 本地走到 0：中枢最迟 10 秒后切换阶段，拉一次新状态
-  if (before <= 0 && p.phase !== "idle" && !p.paused && !window.__pomoRefetching) {
+  // 本地走到 0：中枢每 10 秒巡检切换阶段，主动拉取最新番茄状态
+  if (before <= 0 && p.phase && p.phase !== "idle" && !p.paused && !window.__pomoRefetching) {
     window.__pomoRefetching = true;
-    setTimeout(async () => {
-      try { renderPomo((await api("/api/machine")).pomodoro); } catch { /* 下次轮询再说 */ }
+    const pollPhaseChange = async (retry) => {
+      window.__pomoRefetchTimer = null;
+      if (route() !== "/machine" || !document.getElementById("mach-pomo")) {
+        window.__pomoRefetching = false;
+        return;
+      }
+      try {
+        const next = await api("/api/pomodoro");
+        renderPomo(next);
+        if (retry && next && next.phase === p.phase && pomoRemain(next) <= 0) {
+          window.__pomoRefetchTimer = setTimeout(() => pollPhaseChange(false), 7500);
+          return;
+        }
+      } catch { /* 下次轮询再说 */ }
       window.__pomoRefetching = false;
-    }, 10000);
+    };
+    window.__pomoRefetchTimer = setTimeout(() => pollPhaseChange(true), 3000);
   }
 }
-if (window.__pomoTimer) clearInterval(window.__pomoTimer);
-window.__pomoTimer = setInterval(pomoTick, 1000);
 document.addEventListener("click", (e) => {
   const b = e.target.closest("[data-pomo]");
   if (!b || b.disabled) return;
@@ -1229,11 +1379,7 @@ document.addEventListener("click", (e) => {
 
 // ===== 空气看板（环境观察：四层结构 + ECharts）=====
 
-function stopAirLive() {
-  if (window.__airTimer) {
-    clearInterval(window.__airTimer);
-    window.__airTimer = null;
-  }
+function disposeAirChartsOnly() {
   if (window.__airChart) {
     try { window.__airChart.dispose(); } catch {}
     window.__airChart = null;
@@ -1248,12 +1394,22 @@ function stopAirLive() {
     });
     window.__airCharts = [];
   }
-  ["air-pm-chart", "air-tvoc-chart", "air-env-chart"].forEach((id) => {
+  ["air-chart-pm", "air-chart-tvoc", "air-chart-mob", "air-chart-env"].forEach((id) => {
     const el = document.getElementById(id);
     if (el && window.echarts && typeof window.echarts.dispose === "function") {
       try { window.echarts.dispose(el); } catch {}
     }
   });
+}
+
+function stopAirLive() {
+  if (window.__airTimer) {
+    clearInterval(window.__airTimer);
+    window.__airTimer = null;
+  }
+  window.__airRedrawCharts = null;
+  window.__airState = null;
+  disposeAirChartsOnly();
 }
 
 function calculateRecentTrend(points, maxWindowSec = 1800, threshold = 3) {
@@ -1280,7 +1436,8 @@ function calculateRecentTrend(points, maxWindowSec = 1800, threshold = 3) {
 }
 
 function parseAirTelemetry(desk, rows) {
-  const now = Math.floor(Date.now() / 1000);
+  const srvNow = Number(desk?.server_time) > 0 ? Math.floor(Number(desk.server_time)) : Math.floor(Date.now() / 1000);
+  const now = srvNow;
   const air = desk.air || {};
   const mobile = desk.mobile || {};
   const bambu = desk.bambu || {};
@@ -1306,35 +1463,37 @@ function parseAirTelemetry(desk, rows) {
     if (sec == null) return "无采样记录";
     if (sec < 60) return `${sec} 秒前`;
     if (sec < 3600) return `${Math.floor(sec / 60)} 分钟前`;
-    return `${Math.floor(sec / 3600)} 小时前`;
+    if (sec < 86400) return `约 ${Math.floor(sec / 3600)} 小时前`;
+    return `约 ${Math.floor(sec / 86400)} 天前`;
   };
 
   // 1. 打印房间 A (Node A - PMS5003 + SHT31)
   const roomEntry = rows.find((r) => r.zone === "room" || !r.zone);
   const roomData = roomEntry?.data || air;
   const roomTs = roomEntry?.ts || air.ts;
-  const roomFreshInfo = getProbeFreshness(roomTs);
+  const roomFreshInfo = getProbeFreshness(roomTs, {
+    serverNow: srvNow,
+    online: (!roomEntry || roomEntry.ts === air.ts) ? air.online : undefined,
+    isStale: (!roomEntry || roomEntry.ts === air.ts) ? air.is_stale : undefined,
+  });
   const roomAge = roomFreshInfo.ageSec;
-  const roomFresh = roomFreshInfo.isLive;
+  const roomFresh = roomFreshInfo.isOnline;
   const roomOnline = roomFreshInfo.isOnline;
-  const roomHasCache = roomOnline && !roomFresh;
-  const roomHours = roomAge ? Math.max(1, Math.floor(roomAge / 3600)) : null;
+  const roomHasCache = false;
+  const roomHours = roomAge && roomAge >= 3600 ? Math.floor(roomAge / 3600) : null;
 
-  const pm25 = roomData.pm25 != null && !isNaN(Number(roomData.pm25)) ? Number(roomData.pm25) : null;
-  const pm1 = roomData.pm1 ?? roomData.pm1_0;
-  const pm10 = roomData.pm10;
-  const room_t = roomData.t_c ?? roomData.temp;
-  const room_rh = roomData.rh ?? roomData.humidity;
-  const presence = roomData.presence === true || roomData.presence === 1 || roomData.human_occupied === true;
+  const pm25 = roomOnline && roomData.pm25 != null && !isNaN(Number(roomData.pm25)) ? Number(roomData.pm25) : null;
+  const pm1 = roomOnline ? (roomData.pm1 ?? roomData.pm1_0) : null;
+  const pm10 = roomOnline ? roomData.pm10 : null;
+  const room_t = roomOnline ? (roomData.t_c ?? roomData.temp) : null;
+  const room_rh = roomOnline ? (roomData.rh ?? roomData.humidity) : null;
+  const presence = roomOnline && (roomData.presence === true || roomData.presence === 1 || roomData.human_occupied === true);
 
   let roomStatus = "等待采样";
   let roomStatusCls = "text-base-content/50";
   let roomDiffStr = "暂无对比";
   if (!roomOnline) {
-    roomStatus = roomHours != null ? `探头离线 (未更新约 ${roomHours} 小时)` : "探头离线";
-    roomStatusCls = "text-base-content/50 font-medium";
-  } else if (!roomFresh) {
-    roomStatus = roomHours != null ? `未更新约 ${roomHours} 小时` : "未更新";
+    roomStatus = roomAge != null ? `探头离线（${formatAge(roomAge)}）` : "探头离线";
     roomStatusCls = "text-base-content/50 font-medium";
   } else if (pm25 != null) {
     if (pm25 > 35) {
@@ -1353,8 +1512,8 @@ function parseAirTelemetry(desk, rows) {
   const mobData = mobEntry?.data || mobile;
   const mobTs = mobEntry?.ts || mobile.ts;
   const mobAge = mobTs ? Math.max(0, now - mobTs) : null;
-  const mobFresh = mobAge !== null && mobAge < 300; // 5分钟内视为新鲜
-  const mobHours = mobAge ? Math.max(1, Math.floor(mobAge / 3600)) : null;
+  const mobFresh = mobAge !== null && mobAge <= AIR_FRESH_SECONDS; // 5分钟内视为在线
+  const mobHours = mobAge && mobAge >= 3600 ? Math.floor(mobAge / 3600) : null;
 
   const mobLocation = mobData.location || "工作台";
   const mob_tvoc_raw = mobData.tvoc != null && !isNaN(Number(mobData.tvoc)) ? Number(mobData.tvoc) : null;
@@ -1369,7 +1528,7 @@ function parseAirTelemetry(desk, rows) {
   let mobStatus = "等待读数";
   let mobStatusCls = "text-base-content/50";
   if (!mobFresh) {
-    mobStatus = mobHours != null ? `未更新约 ${mobHours} 小时` : "未更新";
+    mobStatus = mobAge != null ? `未更新（${formatAge(mobAge)}）` : "未更新";
     mobStatusCls = "text-base-content/50 font-medium";
   } else if (mob_tvoc_raw != null) {
     if (mob_tvoc_raw > 220) {
@@ -1708,8 +1867,8 @@ function buildAirTooltip(dark, printIntervals, presenceRes) {
             ? "℃"
             : (p.seriesName.includes("湿度") ? "%" : (p.seriesName.includes("TVOC") ? "ppb" : "µg/m³"));
           html += `<div class="text-xs flex items-center justify-between gap-4">
-            <span style="color:${p.color}">● ${p.seriesName}:</span>
-            <b class="font-mono">${p.value[1]} ${unit}</b>
+            <span style="color:${esc(p.color)}">● ${esc(p.seriesName)}:</span>
+            <b class="font-mono">${esc(p.value[1])} ${esc(unit)}</b>
           </div>`;
         }
       });
@@ -1918,6 +2077,7 @@ function buildPmChartOption(rangeMin, asc, dark, options = {}) {
     yAxis: [{
       type: "value",
       min: 0,
+      max: (v) => Math.max(40, Math.ceil(((Number.isFinite(v.max) ? v.max : 0) * 1.1) / 5) * 5),
       position: "left",
       axisLabel: { color: txt, formatter: "{value} µg/m³", fontSize: 11 },
       splitLine: { lineStyle: { color: split } },
@@ -2005,6 +2165,7 @@ function buildTvocChartOption(rangeMin, asc, dark, options = {}) {
     yAxis: [{
       type: "value",
       min: 0,
+      max: (v) => Math.max(240, Math.ceil(((Number.isFinite(v.max) ? v.max : 0) * 1.1) / 20) * 20),
       position: "left",
       axisLabel: { color: txt, formatter: "{value} ppb", fontSize: 11 },
       splitLine: { lineStyle: { color: split } },
@@ -2225,6 +2386,7 @@ function buildEnvChartOption(rangeMin, asc, dark, options = {}) {
         scale: true,
         position: "left",
         min: (value) => {
+          if (!Number.isFinite(value.min) || !Number.isFinite(value.max)) return 0;
           const span = value.max - value.min;
           if (span < 2.0) {
             const mid = (value.max + value.min) / 2;
@@ -2233,6 +2395,7 @@ function buildEnvChartOption(rangeMin, asc, dark, options = {}) {
           return Math.floor((value.min - 0.5) * 10) / 10;
         },
         max: (value) => {
+          if (!Number.isFinite(value.min) || !Number.isFinite(value.max)) return 40;
           const span = value.max - value.min;
           if (span < 2.0) {
             const mid = (value.max + value.min) / 2;
@@ -2256,7 +2419,8 @@ function buildEnvChartOption(rangeMin, asc, dark, options = {}) {
   };
 }
 
-async function viewAir() {
+async function viewAir(gen) {
+  disposeAirChartsOnly();
   pageLoading("正在同步环境观察遥测…");
 
   let range = Number(localStorage.getItem("pp-air-range")) || 360;
@@ -2265,582 +2429,676 @@ async function viewAir() {
   let showBgPrint = localStorage.getItem("pp-air-bg-print") !== "false";
   let showBgPresence = localStorage.getItem("pp-air-bg-pres") !== "false";
 
-  let rows = [];
+  let allRows = [];
   let desk = {};
   try {
     const [rData, dData] = await Promise.all([
       api("/api/air?limit=" + range).catch(() => []),
       api("/api/desk").catch(() => ({})),
     ]);
-    rows = Array.isArray(rData) ? rData : [];
+    allRows = Array.isArray(rData) ? rData : [];
     desk = dData || {};
   } catch (ex) {
+    if (gen && gen !== window.__routeGen) return;
     pageError(ex);
     return;
   }
+  if ((gen && gen !== window.__routeGen) || route() !== "/air") return;
 
-  const telem = parseAirTelemetry(desk, rows);
-  const asc = rows.slice().reverse();
+  const state = {
+    rows: allRows,
+    desk,
+    loadedLimit: range,
+    inFlightLimit: 0,
+    charts: {},
+  };
+  window.__airState = state;
 
-  if (window.__airCharts && Array.isArray(window.__airCharts)) {
-    window.__airCharts.forEach((c) => { try { c.dispose(); } catch {} });
-  }
-  window.__airCharts = [];
-  if (window.__airChart) {
-    window.__airChart.dispose();
-    window.__airChart = null;
-  }
+  const renderAirView = () => {
+    if ((gen && gen !== window.__routeGen) || route() !== "/air" || window.__airState !== state) return;
+    disposeAirChartsOnly();
 
-  const nowMs = Date.now();
-  const minMs = nowMs - range * 60 * 1000;
+    const rows = state.rows.slice(0, range);
+    const telem = parseAirTelemetry(state.desk, rows);
+    const asc = rows.slice().reverse();
 
-  // 1. 打印房间 PM2.5 统计（仅当前对象、当前指标、选定时间窗）
-  const roomPmPoints = asc
-    .filter((r) => (r.zone === "room" || !r.zone) && r.data?.pm25 != null && r.ts * 1000 >= minMs)
-    .map((r) => [r.ts * 1000, Number(r.data.pm25)]);
-  const roomPmPeak = findPeak(roomPmPoints);
-  const roomPmTrend = calculate30MinTrend(roomPmPoints, nowMs, telem.room.fresh, "µg/m³");
-  const roomPmAvg = roomPmPoints.length ? Math.round(roomPmPoints.reduce((s, p) => s + p[1], 0) / roomPmPoints.length) : null;
+    const nowMs = Date.now();
+    const minMs = nowMs - range * 60 * 1000;
 
-  // 2. 移动测点 B TVOC 统计（仅当前对象、当前指标、选定时间窗）
-  const mobTvocPoints = asc
-    .filter((r) => r.zone === "mobile" && r.data?.tvoc != null && r.ts * 1000 >= minMs)
-    .map((r) => [r.ts * 1000, Number(r.data.tvoc)]);
-  const mobTvocPeak = findPeak(mobTvocPoints);
-  const mobTvocTrend = calculate30MinTrend(mobTvocPoints, nowMs, telem.mobile.fresh, "ppb");
-  const mobTvocAvg = mobTvocPoints.length ? Math.round(mobTvocPoints.reduce((s, p) => s + p[1], 0) / mobTvocPoints.length) : null;
+    // 1. 打印房间 PM2.5 统计（仅当前对象、当前指标、选定时间窗）
+    const roomPmPoints = asc
+      .filter((r) => (r.zone === "room" || !r.zone) && r.data?.pm25 != null && r.ts * 1000 >= minMs)
+      .map((r) => [r.ts * 1000, Number(r.data.pm25)]);
+    const roomPmPeak = findPeak(roomPmPoints);
+    const roomPmTrend = calculate30MinTrend(roomPmPoints, nowMs, telem.room.fresh, "µg/m³");
+    const roomPmAvg = roomPmPoints.length ? Math.round(roomPmPoints.reduce((s, p) => s + p[1], 0) / roomPmPoints.length) : null;
 
-  // 3. 打印仓内温度统计（仅当前对象、当前指标、选定时间窗）
-  const chamberTempPoints = asc
-    .filter((r) => (r.zone === "room" || !r.zone) && r.data?.chamber_t_c != null && r.ts * 1000 >= minMs)
-    .map((r) => [r.ts * 1000, Number(r.data.chamber_t_c)]);
-  const chamberTempPeak = findPeak(chamberTempPoints);
-  const chamberTempTrend = calculate30MinTrend(chamberTempPoints, nowMs, telem.chamber.fresh, "℃");
-  const chamberTempAvg = chamberTempPoints.length ? (chamberTempPoints.reduce((s, p) => s + p[1], 0) / chamberTempPoints.length).toFixed(1) : null;
+    // 2. 移动测点 B TVOC 统计（仅当前对象、当前指标、选定时间窗）
+    const mobTvocPoints = asc
+      .filter((r) => r.zone === "mobile" && r.data?.tvoc != null && r.ts * 1000 >= minMs)
+      .map((r) => [r.ts * 1000, Number(r.data.tvoc)]);
+    const mobTvocPeak = findPeak(mobTvocPoints);
+    const mobTvocTrend = calculate30MinTrend(mobTvocPoints, nowMs, telem.mobile.fresh, "ppb");
 
-  const chamberTvocPoints = asc
-    .filter((r) => (r.zone === "room" || !r.zone) && (r.data?.chamber_tvoc != null || r.data?.tvoc != null) && r.ts * 1000 >= minMs)
-    .map((r) => [r.ts * 1000, Number(r.data.chamber_tvoc ?? r.data.tvoc)]);
-  const chamberTvocPeak = findPeak(chamberTvocPoints);
+    // 3. 打印仓内温度统计（仅当前对象、当前指标、选定时间窗）
+    const chamberTempPoints = asc
+      .filter((r) => (r.zone === "room" || !r.zone) && r.data?.chamber_t_c != null && r.ts * 1000 >= minMs)
+      .map((r) => [r.ts * 1000, Number(r.data.chamber_t_c)]);
+    const chamberTempPeak = findPeak(chamberTempPoints);
+    const chamberTempTrend = calculate30MinTrend(chamberTempPoints, nowMs, telem.chamber.fresh, "℃");
+    const chamberTempAvg = chamberTempPoints.length ? (chamberTempPoints.reduce((s, p) => s + p[1], 0) / chamberTempPoints.length).toFixed(1) : null;
 
-  // 顶层 Header
-  const headerHtml = `
-    <div class="flex flex-wrap justify-between items-center gap-3 border-b border-base-300/60 pb-3 mb-8">
-      <div>
-        <h1 class="text-2xl font-bold tracking-tight mb-0.5 flex items-center gap-2">
-          ${ppIcon("wind", "w-6 h-6 text-primary")}
-          <span>环境观察</span>
-        </h1>
-        <div class="flex items-center gap-2 mt-1">
-          ${telem.room.isOnline 
-            ? (telem.room.fresh 
-                ? '<span class="badge badge-success badge-sm gap-1 font-medium">● 探头 A 在线</span>' 
-                : `<span class="badge badge-success badge-sm gap-1 font-medium">● 探头 A 在线 · ${Math.floor(telem.room.ageSec / 60)} 分钟前</span>`)
-            : `<span class="badge badge-warning badge-sm gap-1 font-medium">○ 探头 A 离线 · ${telem.room.ageStr}</span>`}
-          ${telem.printer.isPrinting
-            ? '<span class="badge badge-primary badge-sm gap-1 font-medium">● 打印机工作中</span>'
-            : '<span class="badge badge-ghost badge-sm gap-1 font-medium">○ 打印机待机</span>'}
-          ${telem.chamber.exhaustOn
-            ? '<span class="badge badge-info badge-sm gap-1 font-medium">● 智能排风开</span>'
-            : '<span class="badge badge-ghost badge-sm gap-1 font-medium">○ 智能排风关</span>'}
-        </div>
-      </div>
-      <div class="flex items-center gap-1.5 bg-base-200/80 p-1 rounded-xl border border-base-300/60 shadow-sm" id="air-range-group">
-        <button type="button" class="btn btn-xs ${range === 60 ? 'btn-primary shadow-xs' : 'btn-ghost'}" data-air-range="60">1 小时</button>
-        <button type="button" class="btn btn-xs ${range === 360 ? 'btn-primary shadow-xs' : 'btn-ghost'}" data-air-range="360">6 小时</button>
-        <button type="button" class="btn btn-xs ${range === 1440 ? 'btn-primary shadow-xs' : 'btn-ghost'}" data-air-range="1440">24 小时</button>
-      </div>
-    </div>
-  `;
+    const chamberTvocPoints = asc
+      .filter((r) => (r.zone === "room" || !r.zone) && (r.data?.chamber_tvoc != null || r.data?.tvoc != null) && r.ts * 1000 >= minMs)
+      .map((r) => [r.ts * 1000, Number(r.data.chamber_tvoc ?? r.data.tvoc)]);
+    const chamberTvocPeak = findPeak(chamberTvocPoints);
 
-  // 观察对象一：打印房间 A (PMS5003 + SHT31)
-  const roomCardHtml = statCard({
-    icon: ppIcon("flask", "w-3.5 h-3.5 text-primary"),
-    title: "打印房间 A",
-    status: telem.room.status,
-    statusCls: telem.room.statusCls,
-    val: telem.room.pm25 != null ? telem.room.pm25 : "—",
-    unit: "µg/m³ PM2.5",
-    aux: [
-      ["提醒差值", telem.room.diffStr],
-      ["室温 / 湿度", telem.room.t_c != null ? `${telem.room.t_c} ℃ · ${telem.room.rh} %` : "—"],
-      ["人员状态", telem.room.presence ? "有人活动" : "未检出人员"],
-    ],
-    meta: `最新采样：${telem.room.ageStr}`,
-    badge: { text: "测点 A (PMS5003)", cls: "badge-primary badge-outline" },
-  });
-
-  // 观察对象二：移动测点 B (S3 + ENS160 + AHT20 / PMS5003)
-  const mobHasTvoc = telem.mobile.tvoc != null;
-  const mobHasPm = telem.mobile.pm25 != null;
-  const mobCardHtml = statCard({
-    icon: ppIcon("wind", "w-3.5 h-3.5 text-secondary"),
-    title: "移动测点 B",
-    status: telem.mobile.status,
-    statusCls: telem.mobile.statusCls,
-    val: mobHasTvoc ? telem.mobile.tvoc : (mobHasPm ? telem.mobile.pm25 : "—"),
-    valBadge: !telem.mobile.fresh ? { text: "历史", cls: "badge-warning badge-outline" } : null,
-    unit: mobHasTvoc ? "ppb TVOC" : (mobHasPm ? "µg/m³ PM2.5" : "—"),
-    aux: [
-      ["当前位置", esc(telem.mobile.location)],
-      ["测点颗粒物", mobHasPm ? `${telem.mobile.pm25} µg/m³ (PM10: ${telem.mobile.pm10 ?? '—'})` : (mobHasTvoc ? "未接颗粒传感器" : "—")],
-      ["测点温湿", `${telem.mobile.t_c != null ? `${telem.mobile.t_c} ℃ · ${telem.mobile.rh} %` : "—"}${!telem.mobile.fresh ? " (历史)" : ""}`],
-      ["数据状态", telem.mobile.fresh ? "实时在线采集中" : "移动端未更新 · 保留最后有效值"],
-    ],
-    meta: `最后采样：${telem.mobile.ageStr}`,
-    badge: { text: "测点 B (便携S3)", cls: "badge-secondary badge-outline" },
-  });
-
-  // 观察对象三：打印仓内 A (ESP32-C3 仓内探头)
-  const chHasTemp = telem.chamber.t_c != null;
-  const chHasTvoc = telem.chamber.tvoc != null;
-  const chamberCardHtml = statCard({
-    icon: ppIcon("spool", "w-3.5 h-3.5 text-accent"),
-    title: "打印仓内 A",
-    status: telem.chamber.status,
-    statusCls: telem.chamber.statusCls,
-    val: chHasTemp ? telem.chamber.t_c : (chHasTvoc ? telem.chamber.tvoc : "—"),
-    unit: chHasTemp ? "℃ 仓温" : (chHasTvoc ? "ppb TVOC" : "—"),
-    aux: chHasTemp ? [
-      ["仓内湿度", telem.chamber.rh != null ? `${telem.chamber.rh} %` : "—"],
-      ["仓内 TVOC", telem.chamber.tvoc != null ? `${telem.chamber.tvoc} ppb` : "—"],
-      ["关联机台", telem.printer.isPrinting ? "打印中 · Bambu A1" : "空闲待机"],
-    ] : [
-      ["仓内气相", chHasTvoc ? `${telem.chamber.tvoc} ppb (eCO2: ${telem.chamber.eco2 ?? '—'})` : "—"],
-      ["仓内温湿", "待加装 SHT40 并联"],
-      ["关联机台", telem.printer.isPrinting ? "打印中 · Bambu A1" : "空闲待机"],
-    ],
-    meta: `最新采样：${telem.chamber.ageStr}`,
-    badge: { text: chHasTemp ? "仓内探头 (SHT40)" : "仓内气相 (ENS160)", cls: "badge-accent badge-outline" },
-  });
-
-  // 3 列紧凑指标汇总横条（同一标准：最新采样、区间峰值、近30分钟变化）
-  const chSummaryTitle = chHasTemp ? "1. 打印仓内温度" : "1. 打印仓内气相 (TVOC)";
-  const chValStr = chHasTemp
-    ? `${telem.chamber.t_c != null ? telem.chamber.t_c : '—'} <span class="text-xs font-normal text-base-content/60">℃</span>`
-    : (chHasTvoc ? `${telem.chamber.tvoc} <span class="text-xs font-normal text-base-content/60">ppb</span>` : '—');
-  const chPeakStr = chHasTemp
-    ? (chamberTempPeak ? `${chamberTempPeak.val} <span class="text-xs font-normal text-base-content/60">℃</span>` : '—')
-    : (chamberTvocPeak ? `${chamberTvocPeak.val} <span class="text-xs font-normal text-base-content/60">ppb</span>` : '—');
-  const chPeakSub = chHasTemp
-    ? (chamberTempPeak ? `发生于 ${formatTime(chamberTempPeak.ts)}` : '无峰值')
-    : (chamberTvocPeak ? `发生于 ${formatTime(chamberTvocPeak.ts)}` : '选区无数据');
-  const chTrend = chHasTemp
-    ? chamberTempTrend
-    : calculate30MinTrend(chamberTvocPoints, nowMs, telem.chamber.fresh, "ppb");
-
-  const summaryStripHtml = `
-    <div class="pp-air-summary-strip">
-      <!-- 1. 打印仓内指标 -->
-      <div class="pp-air-summary-col">
-        <div class="pp-air-summary-col-head">
-          <span class="pp-air-summary-col-title">${ppIcon("spool", "w-3.5 h-3.5 text-accent")} ${chSummaryTitle}</span>
-          <span class="badge badge-xs ${telem.chamber.exhaustOn ? 'badge-info' : 'badge-ghost'}">${telem.chamber.exhaustOn ? '排风开启' : '排风待机'}</span>
-        </div>
-        <div class="pp-air-summary-cells">
-          <div class="pp-air-cell">
-            <span class="pp-air-cell-label">最新采样</span>
-            <span class="pp-air-cell-val font-mono text-accent">${chValStr}</span>
-            <span class="pp-air-cell-sub">${telem.chamber.ageStr} · ${telem.room.fresh ? '实时' : '历史'}</span>
-          </div>
-          <div class="pp-air-cell">
-            <span class="pp-air-cell-label">区间峰值</span>
-            <span class="pp-air-cell-val font-mono text-accent">${chPeakStr}</span>
-            <span class="pp-air-cell-sub">${chPeakSub}</span>
-          </div>
-          <div class="pp-air-cell">
-            <span class="pp-air-cell-label">近30分钟变化</span>
-            <span class="pp-air-cell-val text-sm font-semibold ${chTrend.cls}">${chTrend.text}</span>
-            <span class="pp-air-cell-sub">${chTrend.diffStr || '30分钟窗口'}</span>
-          </div>
-        </div>
-      </div>
-      <!-- 2. 打印房间 PM2.5 -->
-      <div class="pp-air-summary-col">
-        <div class="pp-air-summary-col-head">
-          <span class="pp-air-summary-col-title">${ppIcon("flask", "w-3.5 h-3.5 text-primary")} 2. 打印房间 PM2.5</span>
-          <span class="badge badge-xs ${telem.room.fresh ? 'badge-success badge-outline' : 'badge-warning badge-outline'}">${telem.room.fresh ? '实时' : '历史'}</span>
-        </div>
-        <div class="pp-air-summary-cells">
-          <div class="pp-air-cell">
-            <span class="pp-air-cell-label">最新采样</span>
-            <span class="pp-air-cell-val font-mono ${telem.room.pm25 && telem.room.pm25 > 35 ? 'text-warning' : 'text-success'}">${telem.room.pm25 != null ? telem.room.pm25 : '—'} <span class="text-xs font-normal text-base-content/60">µg/m³</span></span>
-            <span class="pp-air-cell-sub">${telem.room.ageStr} · ${telem.room.fresh ? '实时' : '历史'}</span>
-          </div>
-          <div class="pp-air-cell">
-            <span class="pp-air-cell-label">区间峰值</span>
-            <span class="pp-air-cell-val font-mono text-warning">${roomPmPeak ? roomPmPeak.val : '—'} <span class="text-xs font-normal text-base-content/60">µg/m³</span></span>
-            <span class="pp-air-cell-sub">${roomPmPeak ? `发生于 ${formatTime(roomPmPeak.ts)}` : '无峰值'}</span>
-          </div>
-          <div class="pp-air-cell">
-            <span class="pp-air-cell-label">近30分钟变化</span>
-            <span class="pp-air-cell-val text-sm font-semibold ${roomPmTrend.cls}">${roomPmTrend.text}</span>
-            <span class="pp-air-cell-sub">${roomPmTrend.diffStr || '30分钟窗口'}</span>
-          </div>
-        </div>
-      </div>
-
-      <!-- 3. 移动测点 B TVOC -->
-      <div class="pp-air-summary-col">
-        <div class="pp-air-summary-col-head">
-          <span class="pp-air-summary-col-title">${ppIcon("wind", "w-3.5 h-3.5 text-secondary")} 3. 移动测点 B TVOC</span>
-          <span class="badge badge-xs ${telem.mobile.fresh ? 'badge-secondary badge-outline' : 'badge-ghost'}">${telem.mobile.fresh ? '实时' : '未更新'}</span>
-        </div>
-        <div class="pp-air-summary-cells">
-          <div class="pp-air-cell">
-            <span class="pp-air-cell-label">最新采样</span>
-            <span class="pp-air-cell-val font-mono ${telem.mobile.fresh ? 'text-secondary' : 'text-base-content/60'}">${telem.mobile.tvoc != null ? telem.mobile.tvoc : '—'} <span class="text-xs font-normal text-base-content/60">ppb</span></span>
-            <span class="pp-air-cell-sub">${telem.mobile.ageStr} · ${telem.mobile.fresh ? '实时' : '历史'}</span>
-          </div>
-          <div class="pp-air-cell">
-            <span class="pp-air-cell-label">区间峰值</span>
-            <span class="pp-air-cell-val font-mono text-secondary">${mobTvocPeak ? mobTvocPeak.val : '—'} <span class="text-xs font-normal text-base-content/60">ppb</span></span>
-            <span class="pp-air-cell-sub">${mobTvocPeak ? `发生于 ${formatTime(mobTvocPeak.ts)}` : '选区无数据'}</span>
-          </div>
-          <div class="pp-air-cell">
-            <span class="pp-air-cell-label">近30分钟变化</span>
-            <span class="pp-air-cell-val text-sm font-semibold ${mobTvocTrend.cls}">${mobTvocTrend.text}</span>
-            <span class="pp-air-cell-sub">${mobTvocTrend.diffStr || '30分钟窗口'}</span>
-          </div>
-        </div>
-      </div>
-
-    </div>
-  `;
-
-  // 共享背景染色控制 HTML
-  const bgControlsHtml = `
-    <div class="flex items-center gap-2 flex-wrap">
-      <label class="cursor-pointer inline-flex items-center gap-1.5 px-2 py-0.5 bg-base-200/50 rounded-lg text-xs hover:bg-base-200 transition select-none">
-        <input type="checkbox" class="checkbox checkbox-xs text-emerald-500 rounded chk-bg-print" ${showBgPrint ? 'checked' : ''} />
-        <span class="inline-block w-2.5 h-2.5 rounded bg-emerald-500/25 border border-emerald-500/50"></span>
-        <span class="text-base-content/75 text-[11px]">A1 打印时段 (按进料耗材着色)</span>
-      </label>
-      <label class="cursor-pointer inline-flex items-center gap-1.5 px-2 py-0.5 bg-base-200/50 rounded-lg text-xs hover:bg-base-200 transition select-none">
-        <input type="checkbox" class="checkbox checkbox-xs text-pink-500 rounded chk-bg-pres" ${showBgPresence ? 'checked' : ''} />
-        <span class="inline-block w-2.5 h-2.5 rounded bg-pink-500/25 border border-pink-500/50"></span>
-        <span class="text-base-content/75 text-[11px]">人员在场 (浅粉)</span>
-      </label>
-    </div>
-  `;
-
-  // 模块一：颗粒物观察 (PM 模块)
-  const modulePmHtml = `
-    <div class="pp-air-module-card">
-      <div class="pp-air-module-head">
+    // 顶层 Header
+    const headerHtml = `
+      <div class="flex flex-wrap justify-between items-center gap-3 border-b border-base-300/60 pb-3 mb-8">
         <div>
-          <div class="pp-air-module-title">
-            ${ppIcon("flask", "w-4 h-4 text-primary")}
-            <span>颗粒物监测 · 打印房间 (PMS5003)</span>
-          </div>
-          <div class="text-[11px] text-base-content/50 mt-0.5">
-            观察打印活动、人员存在与颗粒物读数的时间对应关系
+          <h1 class="text-2xl font-bold tracking-tight mb-0.5 flex items-center gap-2">
+            ${ppIcon("wind", "w-6 h-6 text-primary")}
+            <span>环境观察</span>
+          </h1>
+          <div class="flex flex-wrap items-center gap-2 mt-1">
+            ${telem.room.isOnline
+              ? (telem.room.ageSec != null && telem.room.ageSec < 90
+                  ? '<span class="badge badge-success badge-sm gap-1 font-medium">● 探头 A 在线</span>'
+                  : `<span class="badge badge-success badge-sm gap-1 font-medium">● 探头 A 在线 · ${Math.max(1, Math.floor((telem.room.ageSec || 0) / 60))} 分钟前</span>`)
+              : `<span class="badge badge-warning badge-sm gap-1 font-medium">○ 探头 A 离线 · ${esc(telem.room.ageStr)}</span>`}
+            ${telem.printer.isPrinting
+              ? '<span class="badge badge-primary badge-sm gap-1 font-medium">● 打印机工作中</span>'
+              : '<span class="badge badge-ghost badge-sm gap-1 font-medium">○ 打印机待机</span>'}
+            ${telem.chamber.exhaustOn
+              ? '<span class="badge badge-info badge-sm gap-1 font-medium">● 智能排风开</span>'
+              : '<span class="badge badge-ghost badge-sm gap-1 font-medium">○ 智能排风关</span>'}
           </div>
         </div>
-        <div class="flex items-center gap-3 flex-wrap">
-          <div class="flex items-center gap-2.5 text-xs">
-            <label class="cursor-pointer flex items-center gap-1">
-              <input type="checkbox" id="chk-pm1" class="checkbox checkbox-xs rounded" ${showPm1 ? 'checked' : ''} />
-              <span class="text-base-content/70 text-[11px]">PM1.0</span>
-            </label>
-            <label class="cursor-pointer flex items-center gap-1">
-              <input type="checkbox" id="chk-pm10" class="checkbox checkbox-xs rounded" ${showPm10 ? 'checked' : ''} />
-              <span class="text-base-content/70 text-[11px]">PM10</span>
-            </label>
-          </div>
-          ${bgControlsHtml}
-          <span class="text-[11px] text-amber-500 font-mono">--- 35 µg/m³ 自定提醒</span>
+        <div class="flex items-center gap-1.5 bg-base-200/80 p-1 rounded-xl border border-base-300/60 shadow-sm" id="air-range-group">
+          <button type="button" class="btn btn-xs ${range === 60 ? 'btn-primary shadow-xs' : 'btn-ghost'}" data-air-range="60" aria-pressed="${range === 60 ? 'true' : 'false'}">1 小时</button>
+          <button type="button" class="btn btn-xs ${range === 360 ? 'btn-primary shadow-xs' : 'btn-ghost'}" data-air-range="360" aria-pressed="${range === 360 ? 'true' : 'false'}">6 小时</button>
+          <button type="button" class="btn btn-xs ${range === 1440 ? 'btn-primary shadow-xs' : 'btn-ghost'}" data-air-range="1440" aria-pressed="${range === 1440 ? 'true' : 'false'}">24 小时</button>
         </div>
       </div>
-      <div id="air-chart-pm" style="height: 320px; width: 100%;"></div>
-      <details class="mt-2 text-xs text-base-content/60">
-        <summary class="cursor-pointer select-none text-[11px] opacity-75 hover:opacity-100 flex items-center gap-1">
-          <span>统计详情（均值 / 样本数 / 阈值）▼</span>
-        </summary>
-        <div class="p-2.5 mt-1 bg-base-200/40 rounded-xl flex items-center gap-6 flex-wrap font-mono text-[11px]">
-          <span>区间均值: <b>${roomPmAvg != null ? `${roomPmAvg} µg/m³` : '—'}</b></span>
-          <span>有效样本: <b>${roomPmPoints.length} 笔</b></span>
-          <span>自定提醒线: <b>35 µg/m³</b></span>
-        </div>
-      </details>
-    </div>
-  `;
+    `;
 
-  // 模块二：气相物观察 (TVOC 模块)
-  const moduleTvocHtml = `
-    <div class="pp-air-module-card">
-      <div class="pp-air-module-head">
-        <div>
-          <div class="pp-air-module-title">
-            ${ppIcon("wind", "w-4 h-4 text-purple-500")}
-            <span>气相物监测 · 打印仓内 (C3)</span>
-          </div>
-          <div class="text-[11px] text-base-content/50 mt-0.5">
-            背景标示打印区事件（A1 打印时段 / 人员在场），观察打印活动对仓内 TVOC 的影响
-          </div>
-        </div>
-        <div class="flex items-center gap-3 flex-wrap">
-          ${bgControlsHtml}
-          <span class="text-[11px] text-rose-500 font-mono">--- 220 ppb 自定提醒</span>
-        </div>
-      </div>
-      <div id="air-chart-tvoc" style="height: 300px; width: 100%;"></div>
-      <details class="mt-2 text-xs text-base-content/60">
-        <summary class="cursor-pointer select-none text-[11px] opacity-75 hover:opacity-100 flex items-center gap-1">
-          <span>统计详情（仓内均值 / 样本数）▼</span>
-        </summary>
-        <div class="p-2.5 mt-1 bg-base-200/40 rounded-xl flex items-center gap-6 flex-wrap font-mono text-[11px]">
-          <span>仓内 TVOC 均值: <b>${chamberTvocPoints.length ? Math.round(chamberTvocPoints.reduce((s, p) => s + p[1], 0) / chamberTvocPoints.length) : '—'} ppb</b> (${chamberTvocPoints.length} 笔)</span>
-          <span>自定提醒线: <b>220 ppb</b></span>
-        </div>
-      </details>
-    </div>
-
-    <div class="pp-air-module-card">
-      <div class="pp-air-module-head">
-        <div>
-          <div class="pp-air-module-title">
-            ${ppIcon("wind", "w-4 h-4 text-secondary")}
-            <span>气相物监测 · 移动测点 B (${esc(telem.mobile.location)})</span>
-          </div>
-          <div class="text-[11px] text-base-content/50 mt-0.5">
-            左轴 TVOC (ppb) · 右轴温度 (℃) 与相对湿度 (%) 共轴 · 离线期间断线保持真实间隙
-          </div>
-        </div>
-        <span class="text-[11px] text-base-content/40 font-mono">无事件背景标示</span>
-      </div>
-      <div id="air-chart-mob" style="height: 300px; width: 100%;"></div>
-      <details class="mt-2 text-xs text-base-content/60">
-        <summary class="cursor-pointer select-none text-[11px] opacity-75 hover:opacity-100 flex items-center gap-1">
-          <span>统计详情（移动测点样本）▼</span>
-        </summary>
-        <div class="p-2.5 mt-1 bg-base-200/40 rounded-xl flex items-center gap-6 flex-wrap font-mono text-[11px]">
-          <span>移动测点有效样本: <b>${mobTvocPoints.length} 笔</b> (${telem.mobile.fresh ? '实时' : telem.mobile.status})</span>
-          <span>TVOC 区间均值: <b>${mobTvocPoints.length ? Math.round(mobTvocPoints.reduce((s, p) => s + p[1], 0) / mobTvocPoints.length) : '—'} ppb</b></span>
-        </div>
-      </details>
-    </div>
-  `;
-
-  // 模块三：温湿度与机箱工况 (环境模块)
-  const moduleEnvHtml = `
-    <div class="pp-air-module-card">
-      <div class="pp-air-module-head">
-        <div>
-          <div class="pp-air-module-title">
-            ${ppIcon("flame", "w-4 h-4 text-amber-500")}
-            <span>温湿度与环境平衡 · 仓内 vs 房间</span>
-          </div>
-          <div class="text-[11px] text-base-content/50 mt-0.5">
-            左轴温度 (实线 · ℃) · 右轴相对湿度 (虚线 · %) · 观察加热与通风状态下的温湿平衡
-          </div>
-        </div>
-        <div class="flex items-center gap-3 flex-wrap">
-          ${bgControlsHtml}
-        </div>
-      </div>
-      <div id="air-chart-env" style="height: 320px; width: 100%;"></div>
-      <details class="mt-2 text-xs text-base-content/60">
-        <summary class="cursor-pointer select-none text-[11px] opacity-75 hover:opacity-100 flex items-center gap-1">
-          <span>统计详情（温湿度均值明细）▼</span>
-        </summary>
-        <div class="p-2.5 mt-1 bg-base-200/40 rounded-xl flex items-center gap-6 flex-wrap font-mono text-[11px]">
-          <span>仓内均温: <b>${chamberTempAvg != null ? `${chamberTempAvg} ℃` : '—'}</b></span>
-          <span>仓内样本: <b>${chamberTempPoints.length} 笔</b></span>
-        </div>
-      </details>
-    </div>
-  `;
-
-  // 模块四：折叠原始明细
-  const rawTableHtml = `
-    <details class="card bg-base-100 border border-base-300/80 p-4 shadow-sm rounded-2xl mb-8">
-      <summary class="flex items-center justify-between cursor-pointer select-none font-semibold text-sm">
-        <div class="flex items-center gap-2">
-          <span>📋</span>
-          <span>传感器采样流水明细</span>
-          <span class="text-xs text-base-content/50 font-mono font-normal">（默认折叠 · 显示最近 20 笔记录 · 共 ${rows.length} 条）</span>
-        </div>
-        <span class="text-xs text-primary font-normal">展开/收起 ▼</span>
-      </summary>
-      <div class="overflow-x-auto mt-3 pt-3 border-t border-base-200">
-        <table class="table table-zebra table-sm w-full font-mono text-xs">
-          <thead>
-            <tr class="text-base-content/70">
-              <th>时间</th>
-              <th>测点区域</th>
-              <th>地点</th>
-              <th>仓内温湿</th>
-              <th>房间温湿</th>
-              <th>PM2.5</th>
-              <th>PM1/10</th>
-              <th>TVOC</th>
-              <th>eCO₂等效</th>
-              <th>机台状态</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${rows.slice(0, 20).map((r) => {
-              const x = r.data || {};
-              const pr = x.printing == null ? "—" : (x.printing ? '<span class="badge badge-success badge-xs">打印中</span>' : '<span class="badge badge-ghost badge-xs">空闲</span>');
-              const zLabel = r.zone === "mobile" ? "移动测点B" : (r.zone === "room" ? "打印房间A" : (r.zone || "—"));
-              return `<tr>
-                <td>${new Date(r.ts * 1000).toLocaleTimeString()}</td>
-                <td><span class="badge ${r.zone === "mobile" ? "badge-primary badge-outline" : "badge-ghost"} badge-xs">${esc(zLabel)}</span></td>
-                <td>${esc(x.location || "—")}</td>
-                <td>${x.chamber_t_c != null ? `${x.chamber_t_c}℃ / ${x.chamber_rh}%` : "—"}</td>
-                <td>${x.t_c != null ? `${x.t_c}℃ / ${x.rh}%` : "—"}</td>
-                <td class="font-bold ${x.pm25 && x.pm25 > 35 ? "text-warning" : "text-success"}">${x.pm25 ?? "—"}</td>
-                <td>${x.pm1 != null ? `${x.pm1}/${x.pm10}` : "—"}</td>
-                <td>${x.tvoc != null ? `${x.tvoc} ppb` : "—"}</td>
-                <td>${x.eco2 != null ? `${x.eco2} ppm` : "—"}</td>
-                <td>${pr}${x.filament ? ` <span class="text-base-content/50">${esc(x.filament)}</span>` : ""}</td>
-              </tr>`;
-            }).join("")}
-          </tbody>
-        </table>
-      </div>
-    </details>
-  `;
-
-  // 拼接全页 HTML
-  $("#page").innerHTML = `
-    <div class="pp-air-container">
-      ${headerHtml}
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-5">
-        ${chamberCardHtml}
-        ${roomCardHtml}
-        ${mobCardHtml}
-      </div>
-      ${summaryStripHtml}
-      ${modulePmHtml}
-      ${moduleTvocHtml}
-      ${moduleEnvHtml}
-      ${rawTableHtml}
-    </div>
-  `;
-
-  // 绑定时间跨度按钮 (1h / 6h / 24h)
-  document.querySelectorAll("[data-air-range]").forEach((b) => {
-    b.addEventListener("click", () => {
-      localStorage.setItem("pp-air-range", b.dataset.airRange);
-      viewAir();
+    // 观察对象一：打印房间 A (PMS5003 + SHT31)
+    const roomCardHtml = statCard({
+      icon: ppIcon("flask", "w-3.5 h-3.5 text-primary"),
+      title: "打印房间 A",
+      status: telem.room.status,
+      statusCls: telem.room.statusCls,
+      val: telem.room.pm25 != null ? telem.room.pm25 : "—",
+      unit: "µg/m³ PM2.5",
+      aux: [
+        ["提醒差值", telem.room.diffStr],
+        ["室温 / 湿度", telem.room.t_c != null ? `${telem.room.t_c} ℃ · ${telem.room.rh} %` : "—"],
+        ["人员状态", telem.room.isOnline ? (telem.room.presence ? "有人活动" : "未检出人员") : "探头离线"],
+      ],
+      meta: `最新采样：${telem.room.ageStr}`,
+      badge: { text: "测点 A (PMS5003)", cls: "badge-primary badge-outline" },
     });
-  });
 
-  // 绑定颗粒子开关 (PM1 / PM10)
-  const chk1 = document.getElementById("chk-pm1");
-  const chk10 = document.getElementById("chk-pm10");
-  if (chk1) {
-    chk1.onchange = () => {
-      localStorage.setItem("pp-air-pm1", chk1.checked ? "true" : "false");
-      viewAir();
+    // 观察对象二：移动测点 B (S3 + ENS160 + AHT20 / PMS5003)
+    const mobHasTvoc = telem.mobile.tvoc != null;
+    const mobHasPm = telem.mobile.pm25 != null;
+    const mobCardHtml = statCard({
+      icon: ppIcon("wind", "w-3.5 h-3.5 text-secondary"),
+      title: "移动测点 B",
+      status: telem.mobile.status,
+      statusCls: telem.mobile.statusCls,
+      val: mobHasTvoc ? telem.mobile.tvoc : (mobHasPm ? telem.mobile.pm25 : "—"),
+      valBadge: !telem.mobile.fresh ? { text: "历史", cls: "badge-warning badge-outline" } : null,
+      unit: mobHasTvoc ? "ppb TVOC" : (mobHasPm ? "µg/m³ PM2.5" : "—"),
+      aux: [
+        ["当前位置", telem.mobile.location],
+        ["测点颗粒物", mobHasPm ? `${telem.mobile.pm25} µg/m³ (PM10: ${telem.mobile.pm10 ?? '—'})` : (mobHasTvoc ? "未接颗粒传感器" : "—")],
+        ["测点温湿", `${telem.mobile.t_c != null ? `${telem.mobile.t_c} ℃ · ${telem.mobile.rh} %` : "—"}${!telem.mobile.fresh ? " (历史)" : ""}`],
+        ["数据状态", telem.mobile.fresh ? "实时在线采集中" : "移动端未更新 · 保留最后有效值"],
+      ],
+      meta: `最后采样：${telem.mobile.ageStr}`,
+      badge: { text: "测点 B (便携S3)", cls: "badge-secondary badge-outline" },
+    });
+
+    // 观察对象三：打印仓内 A (ESP32-C3 仓内探头)
+    const chHasTemp = telem.chamber.t_c != null;
+    const chHasTvoc = telem.chamber.tvoc != null;
+    const chamberCardHtml = statCard({
+      icon: ppIcon("spool", "w-3.5 h-3.5 text-accent"),
+      title: "打印仓内 A",
+      status: telem.chamber.status,
+      statusCls: telem.chamber.statusCls,
+      val: chHasTemp ? telem.chamber.t_c : (chHasTvoc ? telem.chamber.tvoc : "—"),
+      unit: chHasTemp ? "℃ 仓温" : (chHasTvoc ? "ppb TVOC" : "—"),
+      aux: chHasTemp ? [
+        ["仓内湿度", telem.chamber.rh != null ? `${telem.chamber.rh} %` : "—"],
+        ["仓内 TVOC", telem.chamber.tvoc != null ? `${telem.chamber.tvoc} ppb` : "—"],
+        ["关联机台", telem.printer.isPrinting ? "打印中 · Bambu A1" : "空闲待机"],
+      ] : [
+        ["仓内气相", chHasTvoc ? `${telem.chamber.tvoc} ppb (eCO2: ${telem.chamber.eco2 ?? '—'})` : "—"],
+        ["仓内温湿", "待加装 SHT40 并联"],
+        ["关联机台", telem.printer.isPrinting ? "打印中 · Bambu A1" : "空闲待机"],
+      ],
+      meta: `最新采样：${telem.chamber.ageStr}`,
+      badge: { text: chHasTemp ? "仓内探头 (SHT40)" : "仓内气相 (ENS160)", cls: "badge-accent badge-outline" },
+    });
+
+    // 3 列紧凑指标汇总横条
+    const chSummaryTitle = chHasTemp ? "1. 打印仓内温度" : "1. 打印仓内气相 (TVOC)";
+    const chValStr = chHasTemp
+      ? `${telem.chamber.t_c != null ? esc(telem.chamber.t_c) : '—'} <span class="text-xs font-normal text-base-content/60">℃</span>`
+      : (chHasTvoc ? `${esc(telem.chamber.tvoc)} <span class="text-xs font-normal text-base-content/60">ppb</span>` : '—');
+    const chPeakStr = chHasTemp
+      ? (chamberTempPeak ? `${esc(chamberTempPeak.val)} <span class="text-xs font-normal text-base-content/60">℃</span>` : '—')
+      : (chamberTvocPeak ? `${esc(chamberTvocPeak.val)} <span class="text-xs font-normal text-base-content/60">ppb</span>` : '—');
+    const chPeakSub = chHasTemp
+      ? (chamberTempPeak ? `发生于 ${formatTime(chamberTempPeak.ts)}` : '无峰值')
+      : (chamberTvocPeak ? `发生于 ${formatTime(chamberTvocPeak.ts)}` : '选区无数据');
+    const chTrend = chHasTemp
+      ? chamberTempTrend
+      : calculate30MinTrend(chamberTvocPoints, nowMs, telem.chamber.fresh, "ppb");
+
+    const summaryStripHtml = `
+      <div class="pp-air-summary-strip">
+        <!-- 1. 打印仓内指标 -->
+        <div class="pp-air-summary-col">
+          <div class="pp-air-summary-col-head">
+            <span class="pp-air-summary-col-title">${ppIcon("spool", "w-3.5 h-3.5 text-accent")} ${chSummaryTitle}</span>
+            <span class="badge badge-xs ${telem.chamber.exhaustOn ? 'badge-info' : 'badge-ghost'}">${telem.chamber.exhaustOn ? '排风开启' : '排风待机'}</span>
+          </div>
+          <div class="pp-air-summary-cells">
+            <div class="pp-air-cell">
+              <span class="pp-air-cell-label">最新采样</span>
+              <span class="pp-air-cell-val font-mono text-accent">${chValStr}</span>
+              <span class="pp-air-cell-sub">${esc(telem.chamber.ageStr)} · ${telem.room.fresh ? '实时' : '历史'}</span>
+            </div>
+            <div class="pp-air-cell">
+              <span class="pp-air-cell-label">区间峰值</span>
+              <span class="pp-air-cell-val font-mono text-accent">${chPeakStr}</span>
+              <span class="pp-air-cell-sub">${esc(chPeakSub)}</span>
+            </div>
+            <div class="pp-air-cell">
+              <span class="pp-air-cell-label">近30分钟变化</span>
+              <span class="pp-air-cell-val text-sm font-semibold ${chTrend.cls}">${esc(chTrend.text)}</span>
+              <span class="pp-air-cell-sub">${esc(chTrend.diffStr || '30分钟窗口')}</span>
+            </div>
+          </div>
+        </div>
+        <!-- 2. 打印房间 PM2.5 -->
+        <div class="pp-air-summary-col">
+          <div class="pp-air-summary-col-head">
+            <span class="pp-air-summary-col-title">${ppIcon("flask", "w-3.5 h-3.5 text-primary")} 2. 打印房间 PM2.5</span>
+            <span class="badge badge-xs ${telem.room.fresh ? 'badge-success badge-outline' : 'badge-warning badge-outline'}">${telem.room.fresh ? '实时' : '历史'}</span>
+          </div>
+          <div class="pp-air-summary-cells">
+            <div class="pp-air-cell">
+              <span class="pp-air-cell-label">最新采样</span>
+              <span class="pp-air-cell-val font-mono ${telem.room.pm25 && telem.room.pm25 > 35 ? 'text-warning' : 'text-success'}">${telem.room.pm25 != null ? esc(telem.room.pm25) : '—'} <span class="text-xs font-normal text-base-content/60">µg/m³</span></span>
+              <span class="pp-air-cell-sub">${esc(telem.room.ageStr)} · ${telem.room.fresh ? '实时' : '历史'}</span>
+            </div>
+            <div class="pp-air-cell">
+              <span class="pp-air-cell-label">区间峰值</span>
+              <span class="pp-air-cell-val font-mono text-warning">${roomPmPeak ? esc(roomPmPeak.val) : '—'} <span class="text-xs font-normal text-base-content/60">µg/m³</span></span>
+              <span class="pp-air-cell-sub">${roomPmPeak ? `发生于 ${formatTime(roomPmPeak.ts)}` : '无峰值'}</span>
+            </div>
+            <div class="pp-air-cell">
+              <span class="pp-air-cell-label">近30分钟变化</span>
+              <span class="pp-air-cell-val text-sm font-semibold ${roomPmTrend.cls}">${esc(roomPmTrend.text)}</span>
+              <span class="pp-air-cell-sub">${esc(roomPmTrend.diffStr || '30分钟窗口')}</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 3. 移动测点 B TVOC -->
+        <div class="pp-air-summary-col">
+          <div class="pp-air-summary-col-head">
+            <span class="pp-air-summary-col-title">${ppIcon("wind", "w-3.5 h-3.5 text-secondary")} 3. 移动测点 B TVOC</span>
+            <span class="badge badge-xs ${telem.mobile.fresh ? 'badge-secondary badge-outline' : 'badge-ghost'}">${telem.mobile.fresh ? '实时' : '未更新'}</span>
+          </div>
+          <div class="pp-air-summary-cells">
+            <div class="pp-air-cell">
+              <span class="pp-air-cell-label">最新采样</span>
+              <span class="pp-air-cell-val font-mono ${telem.mobile.fresh ? 'text-secondary' : 'text-base-content/60'}">${telem.mobile.tvoc != null ? esc(telem.mobile.tvoc) : '—'} <span class="text-xs font-normal text-base-content/60">ppb</span></span>
+              <span class="pp-air-cell-sub">${esc(telem.mobile.ageStr)} · ${telem.mobile.fresh ? '实时' : '历史'}</span>
+            </div>
+            <div class="pp-air-cell">
+              <span class="pp-air-cell-label">区间峰值</span>
+              <span class="pp-air-cell-val font-mono text-secondary">${mobTvocPeak ? esc(mobTvocPeak.val) : '—'} <span class="text-xs font-normal text-base-content/60">ppb</span></span>
+              <span class="pp-air-cell-sub">${mobTvocPeak ? `发生于 ${formatTime(mobTvocPeak.ts)}` : '选区无数据'}</span>
+            </div>
+            <div class="pp-air-cell">
+              <span class="pp-air-cell-label">近30分钟变化</span>
+              <span class="pp-air-cell-val text-sm font-semibold ${mobTvocTrend.cls}">${esc(mobTvocTrend.text)}</span>
+              <span class="pp-air-cell-sub">${esc(mobTvocTrend.diffStr || '30分钟窗口')}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    // 共享背景染色控制 HTML
+    const bgControlsHtml = `
+      <div class="flex items-center gap-2 flex-wrap">
+        <label class="cursor-pointer inline-flex items-center gap-1.5 px-2 py-0.5 bg-base-200/50 rounded-lg text-xs hover:bg-base-200 select-none">
+          <input type="checkbox" class="checkbox checkbox-xs text-emerald-500 rounded chk-bg-print" aria-label="显示 A1 打印时段背景" ${showBgPrint ? 'checked' : ''} />
+          <span class="inline-block w-2.5 h-2.5 rounded bg-emerald-500/25 border border-emerald-500/50"></span>
+          <span class="text-base-content/75 text-[11px]">A1 打印时段 (按进料耗材着色)</span>
+        </label>
+        <label class="cursor-pointer inline-flex items-center gap-1.5 px-2 py-0.5 bg-base-200/50 rounded-lg text-xs hover:bg-base-200 select-none">
+          <input type="checkbox" class="checkbox checkbox-xs text-pink-500 rounded chk-bg-pres" aria-label="显示人员在场背景" ${showBgPresence ? 'checked' : ''} />
+          <span class="inline-block w-2.5 h-2.5 rounded bg-pink-500/25 border border-pink-500/50"></span>
+          <span class="text-base-content/75 text-[11px]">人员在场 (浅粉)</span>
+        </label>
+      </div>
+    `;
+
+    // 模块一：颗粒物观察 (PM 模块)
+    const modulePmHtml = `
+      <div class="pp-air-module-card">
+        <div class="pp-air-module-head">
+          <div>
+            <div class="pp-air-module-title">
+              ${ppIcon("flask", "w-4 h-4 text-primary")}
+              <span>颗粒物监测 · 打印房间 (PMS5003)</span>
+            </div>
+            <div class="text-[11px] text-base-content/50 mt-0.5">
+              观察打印活动、人员存在与颗粒物读数的时间对应关系
+            </div>
+          </div>
+          <div class="flex items-center gap-3 flex-wrap">
+            <div class="flex items-center gap-2.5 text-xs">
+              <label class="cursor-pointer flex items-center gap-1">
+                <input type="checkbox" id="chk-pm1" class="checkbox checkbox-xs rounded" ${showPm1 ? 'checked' : ''} />
+                <span class="text-base-content/70 text-[11px]">PM1.0</span>
+              </label>
+              <label class="cursor-pointer flex items-center gap-1">
+                <input type="checkbox" id="chk-pm10" class="checkbox checkbox-xs rounded" ${showPm10 ? 'checked' : ''} />
+                <span class="text-base-content/70 text-[11px]">PM10</span>
+              </label>
+            </div>
+            ${bgControlsHtml}
+            <span class="text-[11px] text-amber-500 font-mono">--- 35 µg/m³ 自定提醒</span>
+          </div>
+        </div>
+        <div id="air-chart-pm" style="height: 320px; width: 100%;"></div>
+        <details class="mt-2 text-xs text-base-content/60">
+          <summary class="cursor-pointer select-none text-[11px] opacity-75 hover:opacity-100 flex items-center gap-1">
+            <span>统计详情（均值 / 样本数 / 阈值）▼</span>
+          </summary>
+          <div class="p-2.5 mt-1 bg-base-200/40 rounded-xl flex items-center gap-6 flex-wrap font-mono text-[11px]">
+            <span>区间均值: <b>${roomPmAvg != null ? `${roomPmAvg} µg/m³` : '—'}</b></span>
+            <span>有效样本: <b>${roomPmPoints.length} 笔</b></span>
+            <span>自定提醒线: <b>35 µg/m³</b></span>
+          </div>
+        </details>
+      </div>
+    `;
+
+    // 模块二：气相物观察 (TVOC 模块)
+    const moduleTvocHtml = `
+      <div class="pp-air-module-card">
+        <div class="pp-air-module-head">
+          <div>
+            <div class="pp-air-module-title">
+              ${ppIcon("wind", "w-4 h-4 text-purple-500")}
+              <span>气相物监测 · 打印仓内 (C3)</span>
+            </div>
+            <div class="text-[11px] text-base-content/50 mt-0.5">
+              背景标示打印区事件（A1 打印时段 / 人员在场），观察打印活动对仓内 TVOC 的影响
+            </div>
+          </div>
+          <div class="flex items-center gap-3 flex-wrap">
+            ${bgControlsHtml}
+            <span class="text-[11px] text-rose-500 font-mono">--- 220 ppb 自定提醒</span>
+          </div>
+        </div>
+        <div id="air-chart-tvoc" style="height: 300px; width: 100%;"></div>
+        <details class="mt-2 text-xs text-base-content/60">
+          <summary class="cursor-pointer select-none text-[11px] opacity-75 hover:opacity-100 flex items-center gap-1">
+            <span>统计详情（仓内均值 / 样本数）▼</span>
+          </summary>
+          <div class="p-2.5 mt-1 bg-base-200/40 rounded-xl flex items-center gap-6 flex-wrap font-mono text-[11px]">
+            <span>仓内 TVOC 均值: <b>${chamberTvocPoints.length ? Math.round(chamberTvocPoints.reduce((s, p) => s + p[1], 0) / chamberTvocPoints.length) : '—'} ppb</b> (${chamberTvocPoints.length} 笔)</span>
+            <span>自定提醒线: <b>220 ppb</b></span>
+          </div>
+        </details>
+      </div>
+
+      <div class="pp-air-module-card">
+        <div class="pp-air-module-head">
+          <div>
+            <div class="pp-air-module-title">
+              ${ppIcon("wind", "w-4 h-4 text-secondary")}
+              <span>气相物监测 · 移动测点 B (${esc(telem.mobile.location)})</span>
+            </div>
+            <div class="text-[11px] text-base-content/50 mt-0.5">
+              左轴 TVOC (ppb) · 右轴温度 (℃) 与相对湿度 (%) 共轴 · 离线期间断线保持真实间隙
+            </div>
+          </div>
+          <span class="text-[11px] text-base-content/40 font-mono">无事件背景标示</span>
+        </div>
+        <div id="air-chart-mob" style="height: 300px; width: 100%;"></div>
+        <details class="mt-2 text-xs text-base-content/60">
+          <summary class="cursor-pointer select-none text-[11px] opacity-75 hover:opacity-100 flex items-center gap-1">
+            <span>统计详情（移动测点样本）▼</span>
+          </summary>
+          <div class="p-2.5 mt-1 bg-base-200/40 rounded-xl flex items-center gap-6 flex-wrap font-mono text-[11px]">
+            <span>移动测点有效样本: <b>${mobTvocPoints.length} 笔</b> (${telem.mobile.fresh ? '实时' : esc(telem.mobile.status)})</span>
+            <span>TVOC 区间均值: <b>${mobTvocPoints.length ? Math.round(mobTvocPoints.reduce((s, p) => s + p[1], 0) / mobTvocPoints.length) : '—'} ppb</b></span>
+          </div>
+        </details>
+      </div>
+    `;
+
+    // 模块三：温湿度与机箱工况 (环境模块)
+    const moduleEnvHtml = `
+      <div class="pp-air-module-card">
+        <div class="pp-air-module-head">
+          <div>
+            <div class="pp-air-module-title">
+              ${ppIcon("flame", "w-4 h-4 text-amber-500")}
+              <span>温湿度与环境平衡 · 仓内 vs 房间</span>
+            </div>
+            <div class="text-[11px] text-base-content/50 mt-0.5">
+              左轴温度 (实线 · ℃) · 右轴相对湿度 (虚线 · %) · 观察加热与通风状态下的温湿平衡
+            </div>
+          </div>
+          <div class="flex items-center gap-3 flex-wrap">
+            ${bgControlsHtml}
+          </div>
+        </div>
+        <div id="air-chart-env" style="height: 320px; width: 100%;"></div>
+        <details class="mt-2 text-xs text-base-content/60">
+          <summary class="cursor-pointer select-none text-[11px] opacity-75 hover:opacity-100 flex items-center gap-1">
+            <span>统计详情（温湿度均值明细）▼</span>
+          </summary>
+          <div class="p-2.5 mt-1 bg-base-200/40 rounded-xl flex items-center gap-6 flex-wrap font-mono text-[11px]">
+            <span>仓内均温: <b>${chamberTempAvg != null ? `${chamberTempAvg} ℃` : '—'}</b></span>
+            <span>仓内样本: <b>${chamberTempPoints.length} 笔</b></span>
+          </div>
+        </details>
+      </div>
+    `;
+
+    // 模块四：折叠原始明细
+    const rawTableHtml = `
+      <details class="card bg-base-100 border border-base-300/80 p-4 shadow-sm rounded-2xl mb-8">
+        <summary class="flex items-center justify-between cursor-pointer select-none font-semibold text-sm">
+          <div class="flex flex-wrap items-center gap-2">
+            <span>📋</span>
+            <span>传感器采样流水明细</span>
+            <span class="text-xs text-base-content/50 font-mono font-normal">（默认折叠 · 显示最近 20 笔记录 · 共 ${rows.length} 条）</span>
+          </div>
+          <span class="text-xs text-primary font-normal whitespace-nowrap">展开/收起 ▼</span>
+        </summary>
+        <div class="overflow-x-auto mt-3 pt-3 border-t border-base-200" tabindex="0" role="region" aria-label="传感器采样流水明细">
+          <table class="table table-zebra table-sm w-full font-mono text-xs">
+            <thead>
+              <tr class="text-base-content/70">
+                <th class="whitespace-nowrap">时间</th>
+                <th class="whitespace-nowrap">测点区域</th>
+                <th class="whitespace-nowrap">地点</th>
+                <th class="whitespace-nowrap">仓内温湿</th>
+                <th class="whitespace-nowrap">房间温湿</th>
+                <th class="whitespace-nowrap">PM2.5</th>
+                <th class="whitespace-nowrap">PM1/10</th>
+                <th class="whitespace-nowrap">TVOC</th>
+                <th class="whitespace-nowrap">eCO₂等效</th>
+                <th class="whitespace-nowrap">机台状态</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rows.slice(0, 20).map((r) => {
+                const x = r.data || {};
+                const pr = x.printing == null ? "—" : (x.printing ? '<span class="badge badge-success badge-xs">打印中</span>' : '<span class="badge badge-ghost badge-xs">空闲</span>');
+                const zLabel = r.zone === "mobile" ? "移动测点B" : (r.zone === "room" ? "打印房间A" : (r.zone || "—"));
+                return `<tr>
+                  <td class="whitespace-nowrap">${esc(new Date(r.ts * 1000).toLocaleTimeString())}</td>
+                  <td class="whitespace-nowrap"><span class="badge ${r.zone === "mobile" ? "badge-primary badge-outline" : "badge-ghost"} badge-xs">${esc(zLabel)}</span></td>
+                  <td class="whitespace-nowrap">${esc(x.location || "—")}</td>
+                  <td class="whitespace-nowrap">${x.chamber_t_c != null ? `${esc(x.chamber_t_c)}℃ / ${esc(x.chamber_rh ?? "—")}%` : "—"}</td>
+                  <td class="whitespace-nowrap">${x.t_c != null ? `${esc(x.t_c)}℃ / ${esc(x.rh ?? "—")}%` : "—"}</td>
+                  <td class="whitespace-nowrap font-bold ${x.pm25 && Number(x.pm25) > 35 ? "text-warning" : "text-success"}">${esc(x.pm25 ?? "—")}</td>
+                  <td class="whitespace-nowrap">${x.pm1 != null ? `${esc(x.pm1)}/${esc(x.pm10 ?? "—")}` : "—"}</td>
+                  <td class="whitespace-nowrap">${x.tvoc != null ? `${esc(x.tvoc)} ppb` : "—"}</td>
+                  <td class="whitespace-nowrap">${x.eco2 != null ? `${esc(x.eco2)} ppm` : "—"}</td>
+                  <td class="whitespace-nowrap">${pr}${x.filament ? ` <span class="text-base-content/50">${esc(x.filament)}</span>` : ""}</td>
+                </tr>`;
+              }).join("")}
+            </tbody>
+          </table>
+        </div>
+      </details>
+    `;
+
+    // 拼接全页 HTML
+    $("#page").innerHTML = `
+      <div class="pp-air-container">
+        ${headerHtml}
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-5">
+          ${chamberCardHtml}
+          ${roomCardHtml}
+          ${mobCardHtml}
+        </div>
+        ${summaryStripHtml}
+        ${modulePmHtml}
+        ${moduleTvocHtml}
+        ${moduleEnvHtml}
+        ${rawTableHtml}
+      </div>
+    `;
+
+    const applyChartsOptions = () => {
+      if (!window.echarts) return;
+      const dark = document.documentElement.getAttribute("data-theme") === "dark";
+      if (state.charts.pm && !state.charts.pm.isDisposed()) {
+        state.charts.pm.setOption(buildPmChartOption(range, asc, dark, { showPm1, showPm10, showBgPrint, showBgPresence }), true);
+      }
+      if (state.charts.tvoc && !state.charts.tvoc.isDisposed()) {
+        state.charts.tvoc.setOption(buildTvocChartOption(range, asc, dark, { mobLocation: telem.mobile.location, showBgPrint, showBgPresence }), true);
+      }
+      if (state.charts.mob && !state.charts.mob.isDisposed()) {
+        state.charts.mob.setOption(buildMobAirChartOption(range, asc, dark, { mobLocation: telem.mobile.location }), true);
+      }
+      if (state.charts.env && !state.charts.env.isDisposed()) {
+        state.charts.env.setOption(buildEnvChartOption(range, asc, dark, { showBgPrint, showBgPresence }), true);
+      }
     };
-  }
-  if (chk10) {
-    chk10.onchange = () => {
-      localStorage.setItem("pp-air-pm10", chk10.checked ? "true" : "false");
-      viewAir();
-    };
-  }
+    window.__airRedrawCharts = applyChartsOptions;
 
-  // 绑定背景图例开关
-  document.querySelectorAll(".chk-bg-print").forEach((chk) => {
-    chk.onchange = () => {
-      localStorage.setItem("pp-air-bg-print", chk.checked ? "true" : "false");
-      viewAir();
-    };
-  });
-  document.querySelectorAll(".chk-bg-pres").forEach((chk) => {
-    chk.onchange = () => {
-      localStorage.setItem("pp-air-bg-pres", chk.checked ? "true" : "false");
-      viewAir();
-    };
-  });
-
-  // 初始化三大模块图表并统一联动
-  if (window.echarts) {
-    const dark = document.documentElement.getAttribute("data-theme") === "dark";
-    const elPm = document.getElementById("air-chart-pm");
-    const elTvoc = document.getElementById("air-chart-tvoc");
-    const elMob = document.getElementById("air-chart-mob");
-    const elEnv = document.getElementById("air-chart-env");
-
-    let pmChart = null;
-    let tvocChart = null;
-    let mobChart = null;
-    let envChart = null;
-
-    if (elPm) {
-      pmChart = echarts.init(elPm);
-      pmChart.setOption(buildPmChartOption(range, asc, dark, { showPm1, showPm10, showBgPrint, showBgPresence }));
-      window.__airCharts.push(pmChart);
-    }
-    if (elTvoc) {
-      tvocChart = echarts.init(elTvoc);
-      tvocChart.setOption(buildTvocChartOption(range, asc, dark, { mobLocation: telem.mobile.location, showBgPrint, showBgPresence }));
-      window.__airCharts.push(tvocChart);
-    }
-    if (elMob) {
-      mobChart = echarts.init(elMob);
-      mobChart.setOption(buildMobAirChartOption(range, asc, dark, { mobLocation: telem.mobile.location }));
-      window.__airCharts.push(mobChart);
-    }
-    if (elEnv) {
-      envChart = echarts.init(elEnv);
-      envChart.setOption(buildEnvChartOption(range, asc, dark, { showBgPrint, showBgPresence }));
-      window.__airCharts.push(envChart);
-    }
-
-    // 统一连结三张图的时间鼠标悬停十字线
-    if (window.__airCharts.length > 1) {
-      try {
-        echarts.connect(window.__airCharts);
-      } catch (e) {}
-    }
-
-    if (!window.__airResizeHooked) {
-      window.__airResizeHooked = true;
-      window.addEventListener("resize", () => {
-        if (window.__airCharts && Array.isArray(window.__airCharts)) {
-          window.__airCharts.forEach((c) => { try { c.resize(); } catch {} });
+    // 绑定时间跨度按钮 (1h / 6h / 24h)：防重复请求，已覆盖时间窗零请求重绘
+    document.querySelectorAll("[data-air-range]").forEach((b) => {
+      b.onclick = async () => {
+        const nextRange = Number(b.dataset.airRange);
+        if (!nextRange || nextRange === range || state.inFlightLimit === nextRange) return;
+        localStorage.setItem("pp-air-range", String(nextRange));
+        if (nextRange <= state.loadedLimit) {
+          range = nextRange;
+          renderAirView();
+          return;
         }
-      });
+        state.inFlightLimit = nextRange;
+        b.classList.add("btn-disabled");
+        try {
+          const rData = await api("/api/air?limit=" + nextRange);
+          if ((gen && gen !== window.__routeGen) || route() !== "/air" || window.__airState !== state) return;
+          if (Array.isArray(rData)) {
+            state.rows = rData;
+            state.loadedLimit = Math.max(state.loadedLimit, nextRange);
+          }
+          range = nextRange;
+          renderAirView();
+        } catch (ex) {
+          toast(ex.message || String(ex), "error");
+        } finally {
+          state.inFlightLimit = 0;
+          b.classList.remove("btn-disabled");
+        }
+      };
+    });
+
+    // 绑定颗粒子开关 (PM1 / PM10)：原地刷新图表，不重复拉取 /api/air
+    const chk1 = document.getElementById("chk-pm1");
+    const chk10 = document.getElementById("chk-pm10");
+    if (chk1) {
+      chk1.onchange = () => {
+        showPm1 = chk1.checked;
+        localStorage.setItem("pp-air-pm1", showPm1 ? "true" : "false");
+        applyChartsOptions();
+      };
     }
-  }
+    if (chk10) {
+      chk10.onchange = () => {
+        showPm10 = chk10.checked;
+        localStorage.setItem("pp-air-pm10", showPm10 ? "true" : "false");
+        applyChartsOptions();
+      };
+    }
+
+    // 绑定背景图例开关：三卡同步状态并原地更新图表，零网络请求
+    document.querySelectorAll(".chk-bg-print").forEach((chk) => {
+      chk.onchange = () => {
+        showBgPrint = chk.checked;
+        localStorage.setItem("pp-air-bg-print", showBgPrint ? "true" : "false");
+        document.querySelectorAll(".chk-bg-print").forEach((el) => { el.checked = showBgPrint; });
+        applyChartsOptions();
+      };
+    });
+    document.querySelectorAll(".chk-bg-pres").forEach((chk) => {
+      chk.onchange = () => {
+        showBgPresence = chk.checked;
+        localStorage.setItem("pp-air-bg-pres", showBgPresence ? "true" : "false");
+        document.querySelectorAll(".chk-bg-pres").forEach((el) => { el.checked = showBgPresence; });
+        applyChartsOptions();
+      };
+    });
+
+    // 初始化模块图表并统一联动
+    if (window.echarts) {
+      window.__airCharts = [];
+      state.charts = {};
+      const elPm = document.getElementById("air-chart-pm");
+      const elTvoc = document.getElementById("air-chart-tvoc");
+      const elMob = document.getElementById("air-chart-mob");
+      const elEnv = document.getElementById("air-chart-env");
+
+      if (elPm) { state.charts.pm = echarts.init(elPm); window.__airCharts.push(state.charts.pm); }
+      if (elTvoc) { state.charts.tvoc = echarts.init(elTvoc); window.__airCharts.push(state.charts.tvoc); }
+      if (elMob) { state.charts.mob = echarts.init(elMob); window.__airCharts.push(state.charts.mob); }
+      if (elEnv) { state.charts.env = echarts.init(elEnv); window.__airCharts.push(state.charts.env); }
+
+      applyChartsOptions();
+
+      if (window.__airCharts.length > 1) {
+        try { echarts.connect(window.__airCharts); } catch {}
+      }
+
+      if (!window.__airResizeHooked) {
+        window.__airResizeHooked = true;
+        window.addEventListener("resize", () => {
+          if (window.__airCharts && Array.isArray(window.__airCharts)) {
+            window.__airCharts.forEach((c) => { try { c.resize(); } catch {} });
+          }
+        });
+      }
+    }
+  };
+
+  renderAirView();
 }
 
 
-async function viewSettings(me) {
+async function resolveServerIp(onLateIp) {
+  const parseValidIp = (raw) => {
+    if (!raw) return "";
+    let s = String(raw).trim();
+    if (s.startsWith("{")) {
+      try {
+        const j = JSON.parse(s);
+        s = String(j.ip || j.address || j.data || "").trim();
+      } catch {}
+    }
+    if (/^(?:\d{1,3}\.){3}\d{1,3}$/.test(s)) return s;
+    if (/^[0-9a-fA-F:]{3,45}$/.test(s) && s.includes(":")) return s;
+    return "";
+  };
+
+  const host = String(window.location.hostname || "").trim();
+  const isLocalHost = !host || host === "localhost" || host === "127.0.0.1" || host === "::1" || host.endsWith(".local");
+  const hostAsIp = !isLocalHost ? parseValidIp(host) : "";
+
+  const fromApi = fetch("/api/server-ip", { credentials: "include" })
+    .then((r) => (r.ok ? r.text() : ""))
+    .then(parseValidIp)
+    .catch(() => "");
+
+  fromApi.then((apiIp) => {
+    if (apiIp) {
+      window.__cachedServerIp = apiIp;
+      if (typeof onLateIp === "function") onLateIp(apiIp);
+    }
+  });
+
+  if (window.__cachedServerIp) return window.__cachedServerIp;
+
+  const fromDoh = (!isLocalHost && !hostAsIp)
+    ? fetch("https://dns.alidns.com/resolve?name=" + encodeURIComponent(host) + "&type=1")
+        .then((r) => (r.ok ? r.json() : null))
+        .then((j) => {
+          const ans = Array.isArray(j?.Answer) ? j.Answer.find((a) => a && a.type === 1 && parseValidIp(a.data)) : null;
+          return ans ? parseValidIp(ans.data) : "";
+        })
+        .catch(() => "")
+    : Promise.resolve("");
+
+  fromDoh.then((dohIp) => {
+    if (dohIp && !window.__cachedServerIp) {
+      window.__cachedServerIp = dohIp;
+      if (typeof onLateIp === "function") onLateIp(dohIp);
+    }
+  });
+
+  const ip = await Promise.race([
+    fromApi.then((v) => v || hostAsIp || fromDoh),
+    new Promise((resolve) => setTimeout(async () => resolve(window.__cachedServerIp || hostAsIp || (await fromDoh) || ""), 1200)),
+  ]);
+  if (ip && !window.__cachedServerIp) window.__cachedServerIp = ip;
+  return ip || window.__cachedServerIp || "";
+}
+
+async function viewSettings(me, gen) {
   $("#page").classList.add("page-wide");
   pageLoading("正在打开设置…");
+
+  const updateWecomIpDom = (ip) => {
+    if (!ip || (gen && gen !== window.__routeGen) || route() !== "/settings") return;
+    const el = document.getElementById("wecom-server-ip");
+    if (el) el.textContent = ip;
+  };
+  const ipFlow = resolveServerIp(updateWecomIpDom);
+
   let s;
-  try { s = await api("/api/settings"); }
-  catch (ex) { pageError(ex); return; }
-  
-  let hookUrl = window.location.protocol + "//" + window.location.host + "/api/wecom/verify";
-  let serverIp = "你的服务器公网IP";
-  try { 
-    let res = await fetch("/api/server-ip").then(r => r.text()); 
-    if (res.trim() !== "") serverIp = res;
-  } catch(e) {}
+  try {
+    s = await api("/api/settings");
+  } catch (ex) {
+    if (gen && gen !== window.__routeGen) return;
+    pageError(ex);
+    return;
+  }
+  if ((gen && gen !== window.__routeGen) || route() !== "/settings") return;
 
-  $("#page").innerHTML = `
-    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-base-300/60 pb-3 mb-4">
-      <div>
-        <h1 class="text-2xl font-bold tracking-tight mb-0.5 flex items-center gap-2">
-          ${ppIcon("cog", "w-6 h-6 text-primary")}
-          <span>系统设置与集成中枢</span>
-        </h1>
-        <p class="text-xs text-base-content/60">集中管理拓竹云、天气联动、萤石监控、易微联智能插座、打印异常识别及企业微信通知。</p>
-      </div>
-      <button type="button" class="btn btn-primary btn-sm gap-1 shadow-sm" id="sa">
-        <span>💾</span> 保存全部设置
-      </button>
-    </div>
+  const hookUrl = window.location.protocol + "//" + window.location.host + "/api/wecom/verify";
+  const serverIp = (await ipFlow) || window.__cachedServerIp || "你的服务器公网IP";
 
-    <div class="pp-settings-grid" id="settings-cards">
-    ${card(`
+  // 提前初始化可变状态，确保 collect() 在任意时刻被任何卡片按钮调用都 100% 完整无丢字段
+  let ewActs = Array.isArray(s.ewelink?.actuators) ? s.ewelink.actuators.map((a) => ({ ...a })) : [];
+  window.__ewActs = ewActs;
+  let wPlace = (s.weather?.lat || s.weather?.lon || s.weather?.name)
+    ? { name: s.weather.name || "", lat: s.weather.lat || 0, lon: s.weather.lon || 0 }
+    : null;
+
+  const cardSite = card(`
       <h2 class="card-title text-base font-bold flex items-center gap-1.5 mb-2">
         <span>🌐</span> 站点与管理员账号
       </h2>
@@ -2851,11 +3109,58 @@ async function viewSettings(me) {
         ${field("新密码", inputEl("sn", `type="password" placeholder="留空不改密码"`))}
       </div>
       <div class="card-actions mt-3">
-        <button class="btn btn-primary btn-sm" id="ssite">保存站点名称</button>
-        <button class="btn btn-ghost btn-sm" id="spw">修改用户名密码</button>
+        <button type="button" class="btn btn-primary btn-sm" id="ssite">保存站点名称</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="spw">修改用户名密码</button>
       </div>
-    `, "setcat-site")}
-    ${card(`
+    `, "setcat-site");
+
+  const cardBambu = card(`
+      <h2 class="card-title text-base font-bold flex items-center gap-1.5 mb-1">
+        <span>🖨️</span> 拓竹云账号 (Bambu Cloud)
+      </h2>
+      <p class="muted text-xs mb-2">拓竹云账号：用于云端状态与识别当前装载的耗材。登录三步：<b>① 保存账号 → ② 发送验证码 → ③ 验证码登录</b>，成功后记住 token，之后免验证。</p>
+      <div class="row cols-2">
+        ${field("地区", inputEl("br", `value="${esc(s.bambu.region)}"`))}
+        ${field("打印机 SN", inputEl("bsn", `value="${esc(s.bambu.printer_sn)}"`))}
+        ${field("账号（手机或邮箱）", inputEl("ba", `value="${esc(s.bambu.account)}"`))}
+        ${field("密码", inputEl("bp", `type="password" placeholder="不改请留空"`))}
+        ${field("短信/邮箱验证码", inputEl("bc", `placeholder="6 位"`))}
+        ${field("或粘贴 accessToken", inputEl("btok", `type="password" placeholder="可选，高级用法"`))}
+      </div>
+      <div class="mt-2 pt-2 border-t border-base-300/50 text-xs muted">局域网直连（打印机与中枢同网段时填写，填了就走本地 8883 不依赖拓竹云）</div>
+      <div class="row cols-2 mt-1">
+        ${field("打印机局域网 IP", inputEl("blip", `value="${esc(s.bambu.lan_host || "")}" placeholder="如 192.168.1.202，留空走云端"`))}
+        ${field("局域网访问码", inputEl("blcode", `type="password" value="${esc(s.bambu.lan_code || "")}" placeholder="打印机屏幕上的访问码，留空保留"`))}
+      </div>
+      <div class="card-actions flex-wrap mt-3">
+        <button type="button" class="btn btn-ghost btn-sm" id="tb">① 保存账号</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="bcode">② 发送验证码</button>
+        <button type="button" class="btn btn-primary btn-sm" id="bver">③ 验证码登录</button>
+        <button type="button" class="btn btn-ghost btn-outline btn-sm" id="btoken">用 Token 登录（备用）</button>
+      </div>
+    `, "setcat-bambu");
+
+  const cardWeather = card(`
+      <h2 class="card-title text-base font-bold flex items-center gap-1.5 mb-1"><span>🌤</span> 天气与温度联动</h2>
+      <p class="text-xs muted mb-2">选一个地区，中枢每 15 分钟取一次室外气温（Open-Meteo，免密钥）。室外低于阈值时进入<strong>低温模式</strong>：仓内出风净化器在打印中保持关闭，打印结束后再开启一段时间排气；常温时打印中就开、结束后延时关闭。</p>
+      <div class="flex gap-2 mb-2">
+        ${inputEl("wq", `placeholder="输入城市 / 区县名，如 深圳、杭州西湖" aria-label="搜索城市或区县名称"`)}
+        <button type="button" class="btn btn-primary btn-sm shrink-0" id="wsearch">搜索地区</button>
+      </div>
+      <div id="wresults" class="mb-2"></div>
+      <div id="wstat" class="p-3 rounded-lg bg-base-200/50 border border-base-300/60 text-sm mb-2"></div>
+      <div class="row cols-3">
+        ${field("低温阈值（°C，低于即低温模式）", inputEl("wcold", `type="number" step="0.5" value="${s.weather?.cold_threshold_c ?? 5}"`))}
+        ${field("低温时：打印结束后开启（分钟）", inputEl("wcoldmin", `type="number" value="${s.automations.cold_boost_minutes ?? 20}"`))}
+        ${field("常温时：打印结束后延时关闭（分钟）", inputEl("emin", `type="number" value="${s.automations.print_boost_minutes ?? 10}"`))}
+      </div>
+      <div class="card-actions flex-wrap mt-2">
+        <button type="button" class="btn btn-primary btn-sm" id="wsave">保存天气设置</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="wtest">立即刷新气温</button>
+      </div>
+    `, "setcat-weather");
+
+  const cardAI = card(`
       <h2 class="card-title text-base font-bold flex items-center gap-1.5 mb-1">
           <span>🤖</span> 打印异常视觉识别 (Vision API)
       </h2>
@@ -2869,11 +3174,12 @@ async function viewSettings(me) {
         ${field("AI 令牌（外部系统接入）", inputEl("ait", `value="${esc(s.ai?.token || "")}" placeholder="留空表示保留原值"`))}
       </div>
       <div class="card-actions mt-3">
-        <button class="btn btn-primary btn-sm" id="saveai">保存 AI 设置</button>
-        <button class="btn btn-outline btn-sm" id="ai-mon-test">🖨️ 测试打印监控识别</button>
+        <button type="button" class="btn btn-primary btn-sm" id="saveai">保存 AI 设置</button>
+        <button type="button" class="btn btn-outline btn-sm" id="ai-mon-test">🖨️ 测试打印监控识别</button>
       </div>
-    `, "setcat-ai")}
-    ${card(`
+    `, "setcat-ai");
+
+  const cardToken = card(`
       <h2 class="card-title text-base font-bold flex items-center gap-1.5 mb-1">
         <span>🔑</span> 硬件与桌面端令牌
       </h2>
@@ -2890,31 +3196,27 @@ async function viewSettings(me) {
           <button type="button" class="btn btn-xs btn-primary gap-1 mb-1" id="sv-dt">保存</button>
         </div>
       </div>
-    `, "setcat-token")}
-    ${card(`
-      <h2 class="card-title text-base font-bold flex items-center gap-1.5 mb-1">
-        <span>🖨️</span> 拓竹云账号 (Bambu Cloud)
-      </h2>
-      <p class="muted text-xs mb-2">拓竹云账号：用于云端状态与识别当前装载的耗材。登录三步：<b>① 保存账号 → ② 发送验证码 → ③ 验证码登录</b>，成功后记住 token，之后免验证。</p>
-      <div class="row cols-2">
-        ${field("地区", inputEl("br", `value="${esc(s.bambu.region)}"`))}
-        ${field("打印机 SN", inputEl("bsn", `value="${esc(s.bambu.printer_sn)}"`))}
-        ${field("账号（手机或邮箱）", inputEl("ba", `value="${esc(s.bambu.account)}"`))}
-        ${field("密码", inputEl("bp", `type="password" placeholder="不改请留空"`))}
-        ${field("短信/邮箱验证码", inputEl("bc", `placeholder="6 位"`))}
-        ${field("或粘贴 accessToken", inputEl("btok", `type="password" placeholder="可选，高级用法"`))}
-        <div class="mt-2 pt-2 border-t border-base-300/50 text-[11px] text-base-content/50">局域网直连（打印机与中枢同网段时填写，填了就走本地 8883 不依赖拓竹云）</div>
-        ${field("打印机局域网 IP", inputEl("blip", `value="${esc(s.bambu.lan_host || "")}" placeholder="如 192.168.1.202，留空走云端"`))}
-        ${field("局域网访问码", inputEl("blcode", `type="password" value="${esc(s.bambu.lan_code || "")}" placeholder="打印机屏幕上的访问码，留空保留"`))}
+    `, "setcat-token");
+
+  const cardPomodoro = card(`
+      <h2 class="card-title text-base font-bold flex items-center gap-1.5 mb-1"><span>🍅</span> 番茄钟</h2>
+      <p class="text-xs muted mb-2">计时跑在中枢，机台页、手机、Node B 桌面屏幕（第 4 个标签页）都能看和控。阶段结束可推企业微信。</p>
+      <div class="row cols-4">
+        ${field("专注（分钟）", inputEl("pm_work", `type="number" min="1" value="${s.pomodoro?.work_min ?? 25}"`))}
+        ${field("短休息（分钟）", inputEl("pm_break", `type="number" min="1" value="${s.pomodoro?.break_min ?? 5}"`))}
+        ${field("长休息（分钟）", inputEl("pm_long", `type="number" min="1" value="${s.pomodoro?.long_break_min ?? 15}"`))}
+        ${field("每几个长休息", inputEl("pm_every", `type="number" min="1" value="${s.pomodoro?.long_every ?? 4}"`))}
       </div>
-      <div class="card-actions flex-wrap mt-3">
-        <button class="btn btn-ghost btn-sm" id="tb">① 保存账号</button>
-        <button class="btn btn-ghost btn-sm" id="bcode">② 发送验证码</button>
-        <button class="btn btn-primary btn-sm" id="bver">③ 验证码登录</button>
-        <button class="btn btn-ghost btn-outline btn-sm" id="btoken">用 Token 登录（备用）</button>
+      <label class="label cursor-pointer justify-start gap-2 p-0 mt-1">
+        <input type="checkbox" class="toggle toggle-primary toggle-sm" id="pm_notify" ${s.pomodoro?.notify !== false ? "checked" : ""}>
+        <span class="label-text text-sm">阶段结束推企业微信（🍅 番茄完成 / ☕ 休息结束）</span>
+      </label>
+      <div class="card-actions mt-3">
+        <button type="button" class="btn btn-primary btn-sm" id="pmsave">保存番茄钟设置</button>
       </div>
-    `, "setcat-bambu")}
-    ${card(`
+    `, "setcat-pomodoro");
+
+  const cardEwelink = card(`
       <h2 class="card-title text-base font-bold flex items-center gap-1.5 mb-1">
         <span>🔌</span> 易微联智能插座 (eWeLink)
       </h2>
@@ -2924,33 +3226,33 @@ async function viewSettings(me) {
         ${field("地区（中国填 cn）", inputEl("er", `value="${esc(s.ewelink.region)}"`))}
         ${field("手机或邮箱", inputEl("ea", `value="${esc(s.ewelink.account)}" placeholder="138xxxx 或邮箱"`))}
         ${field("密码", inputEl("ep", `type="password" placeholder="已保存则留空"`))}
-        ${field("手动改完后自动化让路（分钟，0 = 不让）", inputEl("emin2", `type="number" value="${s.automations.manual_override_minutes ?? 30}"`))}
+        ${field("手动改完后自动化让路（分钟，0 = 不让）", inputEl("emin2", `type="number" min="0" value="${s.automations.manual_override_minutes ?? 30}"`))}
         ${field("或粘贴 Access Token（没密码时用）", inputEl("etok", `type="password" placeholder="从 web.ewelink.cc 复制 Bearer 后面那段"`))}
       </div>
       <div class="collapse collapse-arrow bg-base-200 border border-base-300 my-2">
-        <input type="checkbox" />
+        <input type="checkbox" aria-label="展开高级自备 APPID 设置" />
         <div class="collapse-title text-xs font-semibold">高级：自备 APPID（一般必须留空）</div>
         <div class="collapse-content">
           <div class="row cols-2">
-            ${field("APPID", inputEl("eid", `value="" placeholder="留空"`))}
-            ${field("APPSECRET", inputEl("es", `type="password" placeholder="留空"`))}
+            ${field("APPID", inputEl("eid", `value="${esc(s.ewelink.app_id || "")}" placeholder="留空"`))}
+            ${field("APPSECRET", inputEl("es", `type="password" value="${esc(s.ewelink.app_secret || "")}" placeholder="留空"`))}
           </div>
           <p class="muted text-xs">开发者中心的官方 APPID 走账号密码会报 407。这里留空，用内置凭证。</p>
         </div>
       </div>
       <div class="card-actions flex-wrap mt-2">
-        <button class="btn btn-primary btn-sm" id="te">连接并拉取设备</button>
-        <button class="btn btn-ghost btn-sm" id="ewsave">只保存账号</button>
-        <button class="btn btn-ghost btn-outline btn-sm" id="ewtok">用 Token 登录（备用）</button>
+        <button type="button" class="btn btn-primary btn-sm" id="te">连接并拉取设备</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="ewsave">只保存账号</button>
+        <button type="button" class="btn btn-ghost btn-outline btn-sm" id="ewtok">用 Token 登录（备用）</button>
       </div>
-      <div class="flex items-center justify-between border-b border-base-300/60 pb-2 mt-4 mb-2">
+      <div class="flex items-center justify-between gap-2 border-b border-base-300/60 pb-2 mt-4 mb-2">
         <span class="font-bold text-sm">执行器 <span class="muted text-xs font-normal">（名字 + 角色 + 绑定通道，机台页按这张表显示）</span></span>
-        <button class="btn btn-xs btn-outline" id="ewact-new">＋ 新增执行器</button>
+        <button type="button" class="btn btn-xs btn-outline whitespace-nowrap shrink-0" id="ewact-new">＋ 新增执行器</button>
       </div>
       <div id="ewacts"></div>
-      <div class="flex items-center justify-between border-b border-base-300/60 pb-2 mt-4 mb-2">
+      <div class="flex items-center justify-between gap-2 border-b border-base-300/60 pb-2 mt-4 mb-2">
         <span class="font-bold text-sm">账号下的设备 / 通道</span>
-        <button class="btn btn-xs btn-ghost" id="ewrefresh">刷新列表</button>
+        <button type="button" class="btn btn-xs btn-ghost whitespace-nowrap shrink-0" id="ewrefresh">刷新列表</button>
       </div>
       <div id="elist"></div>
       <dialog id="ewpick" class="modal">
@@ -2970,8 +3272,9 @@ async function viewSettings(me) {
         </div>
         <form method="dialog" class="modal-backdrop"><button>close</button></form>
       </dialog>
-    `, "setcat-ewelink")}
-    ${card(`
+    `, "setcat-ewelink");
+
+  const cardEzviz = card(`
       <div class="flex items-start justify-between gap-3 border-b border-base-300/60 pb-3 mb-3">
         <div class="min-w-0">
           <h2 class="card-title text-base font-bold flex items-center gap-1.5 mb-1">
@@ -2980,14 +3283,14 @@ async function viewSettings(me) {
           <p class="text-xs muted">关闭后机台页不再显示视频监控卡片并自动改为单栏布局；打印异常抓拍监控同时停用。</p>
         </div>
         <label class="label cursor-pointer gap-2 p-0 shrink-0 pt-1">
-          <span class="label-text text-sm ${s.ezviz.enabled ? "" : "text-base-content/50"}">${s.ezviz.enabled ? "已启用" : "已关闭"}</span>
+          <span class="label-text text-sm ${s.ezviz.enabled ? "" : "muted"}">${s.ezviz.enabled ? "已启用" : "已关闭"}</span>
           <input type="checkbox" class="toggle toggle-primary toggle-sm" id="ezon" ${s.ezviz.enabled ? "checked" : ""}>
         </label>
       </div>
       <p class="text-sm muted mb-2">
-        <a href="https://open.ys7.com/console/application.html" target="_blank" class="link link-hover">获取 AppKey / Secret</a>
+        <a href="https://open.ys7.com/console/application.html" target="_blank" rel="noopener" class="link link-hover">获取 AppKey / Secret</a>
         <span class="mx-1 opacity-40">·</span>
-        <a href="https://open.ys7.com/console/device.html" target="_blank" class="link link-hover">查看设备序列号</a>
+        <a href="https://open.ys7.com/console/device.html" target="_blank" rel="noopener" class="link link-hover">查看设备序列号</a>
         <span class="mx-1 opacity-40">·</span>
         首次需在开放平台创建应用并配置后才能取到密钥
       </p>
@@ -3013,103 +3316,218 @@ async function viewSettings(me) {
                  field("截右(%)", inputEl("zc_r", `type="number" value="${esc(_c[3]||"0")}"`));
         })()}
       </div>
-      <div class="card-actions"><button class="btn btn-primary" id="tz">保存并测试画面</button></div>
-    `, "setcat-ezviz")}
-    ${card(`
-      <h2 class="card-title text-base font-bold flex items-center gap-1.5 mb-1"><span>🌤</span> 天气与温度联动</h2>
-      <p class="text-xs muted mb-2">选一个地区，中枢每 15 分钟取一次室外气温（Open-Meteo，免密钥）。室外低于阈值时进入<strong>低温模式</strong>：仓内出风净化器在打印中保持关闭，打印结束后再开启一段时间排气；常温时打印中就开、结束后延时关闭。</p>
-      <div class="flex gap-2 mb-2">
-        ${inputEl("wq", `placeholder="输入城市 / 区县名，如 深圳、杭州西湖"`)}
-        <button type="button" class="btn btn-primary btn-sm shrink-0" id="wsearch">搜索地区</button>
-      </div>
-      <div id="wresults" class="mb-2"></div>
-      <div id="wstat" class="p-3 rounded-lg bg-base-200/50 border border-base-300/60 text-sm mb-2"></div>
-      <div class="row cols-3">
-        ${field("低温阈值（°C，低于即低温模式）", inputEl("wcold", `type="number" step="0.5" value="${s.weather?.cold_threshold_c ?? 5}"`))}
-        ${field("低温时：打印结束后开启（分钟）", inputEl("wcoldmin", `type="number" value="${s.automations.cold_boost_minutes ?? 20}"`))}
-        ${field("常温时：打印结束后延时关闭（分钟）", inputEl("emin", `type="number" value="${s.automations.print_boost_minutes}"`))}
-      </div>
-      <div class="card-actions flex-wrap mt-2">
-        <button type="button" class="btn btn-primary btn-sm" id="wsave">保存天气设置</button>
-        <button type="button" class="btn btn-ghost btn-sm" id="wtest">立即刷新气温</button>
-      </div>
-    `, "setcat-weather")}
-    ${card(`
-      <h2 class="card-title text-base font-bold flex items-center gap-1.5 mb-1"><span>🍅</span> 番茄钟</h2>
-      <p class="text-xs muted mb-2">计时跑在中枢，机台页、手机、Node B 桌面屏幕（第 4 个标签页）都能看和控。阶段结束可推企业微信。</p>
-      <div class="row cols-4">
-        ${field("专注（分钟）", inputEl("pm_work", `type="number" min="1" value="${s.pomodoro?.work_min ?? 25}"`))}
-        ${field("短休息（分钟）", inputEl("pm_break", `type="number" min="1" value="${s.pomodoro?.break_min ?? 5}"`))}
-        ${field("长休息（分钟）", inputEl("pm_long", `type="number" min="1" value="${s.pomodoro?.long_break_min ?? 15}"`))}
-        ${field("每几个长休息", inputEl("pm_every", `type="number" min="1" value="${s.pomodoro?.long_every ?? 4}"`))}
-      </div>
-      <label class="label cursor-pointer justify-start gap-2 p-0">
-        <input type="checkbox" class="toggle toggle-primary toggle-sm" id="pm_notify" ${s.pomodoro?.notify !== false ? "checked" : ""}>
-        <span class="label-text text-sm">阶段结束推企业微信（🍅 番茄完成 / ☕ 休息结束）</span>
-      </label>
-    `, "setcat-pomodoro")}
-    ${card(`
-      <h2 class="card-title text-base font-bold flex items-center gap-1.5 mb-1">消息通知（企业微信）</h2>
-      <p class="text-sm muted">打印完成 <span id="wndelay-txt">${s.automations.notify_delay_minutes ?? 15}</span> 分钟后自动推送到微信（无配图），免费。</p>
+      <div class="card-actions mt-3"><button type="button" class="btn btn-primary btn-sm" id="tz">保存并测试画面</button></div>
+    `, "setcat-ezviz");
+
+  const cardWecom = card(`
+      <h2 class="card-title text-base font-bold flex items-center gap-1.5 mb-1"><span>💬</span> 消息通知（企业微信）</h2>
+      <p class="text-sm muted">打印完成 <span id="wndelay-txt" class="font-bold text-primary">${esc(s.automations.notify_delay_minutes ?? 15)}</span> 分钟后自动推送到微信（无配图），免费。</p>
       <div class="mt-2">
-        <div class="font-bold border-b pb-1 mb-2">首次接入步骤</div>
-        <ol class="text-xs muted mb-3" style="line-height:1.8;padding-left:1.2em;list-style:decimal">
-          <li><a href="https://work.weixin.qq.com" target="_blank" class="link">注册/登录企业微信后台</a> → 应用管理 → 创建应用</li>
-          <li>在应用「接收消息」处填写 URL：<code id="wecom-webhook-url">${hookUrl}</code>，记下 Token 和 EncodingAESKey</li>
+        <div class="font-bold border-b border-base-300 pb-1 mb-2">首次接入步骤</div>
+        <ol class="text-xs mb-3 space-y-1" style="line-height:1.85;padding-left:1.25em;list-style:decimal">
+          <li><a href="https://work.weixin.qq.com" target="_blank" rel="noopener" class="link link-primary font-medium">注册/登录企业微信后台</a> → 应用管理 → 创建应用</li>
+          <li>在应用「接收消息」处填写 URL：<code id="wecom-webhook-url">${esc(hookUrl)}</code>，记下 Token 和 EncodingAESKey</li>
           <li>将 企业ID / Secret / AgentID / AESKey 填入下方，点「保存通知设置」</li>
-          <li>回到企业微信页面点保存；最后把「企业可信IP」设为 <code id="wecom-server-ip">${serverIp}</code></li>
+          <li>回到企业微信页面点保存；最后把「企业可信IP」设为 <code id="wecom-server-ip">${esc(serverIp)}</code></li>
         </ol>
         <div class="row cols-3 mb-2">
           ${field("企业ID (CorpID)", inputEl("wcCorp", `value="${esc(s.automations.wecom_corpid || "")}" placeholder="ww..."`))}
-          ${field("应用Secret", inputEl("wcSec", `type="password" placeholder="留空不改"`))}
+          ${field("应用Secret", inputEl("wcSec", `type="password" value="${esc(s.automations.wecom_secret || "")}" placeholder="留空不改"`))}
           ${field("应用 AgentID", inputEl("wcAgent", `value="${esc(s.automations.wecom_agentid || "")}" placeholder="1000002"`))}
         </div>
         <div class="row cols-2 mb-3">
-          ${field("EncodingAESKey", inputEl("wcAES", `type="password" placeholder="用于过检URL验证"`))}
+          ${field("EncodingAESKey", inputEl("wcAES", `type="password" value="${esc(s.automations.wecom_aeskey || "")}" placeholder="用于过检URL验证"`))}
           ${field("接收人（留空发全体）", inputEl("wcTo", `value="${esc(s.automations.wecom_touser || "")}" placeholder="@all 或 账号ID"`))}
         </div>
-        ${field("打印完成多久后通知（分钟）", inputEl("wndelay", `type="number" value="${s.automations.notify_delay_minutes ?? 15}"`))}
+        ${field("打印完成多久后通知（分钟）", inputEl("wndelay", `type="number" min="1" value="${s.automations.notify_delay_minutes ?? 15}"`))}
       </div>
       <div class="card-actions mt-3">
-        <button class="btn btn-primary" id="savewh">保存通知设置</button>
-        <button class="btn btn-outline" id="testwh">发送测试推送</button>
+        <button type="button" class="btn btn-primary btn-sm" id="savewh">保存通知设置</button>
+        <button type="button" class="btn btn-outline btn-sm" id="testwh">发送测试推送</button>
       </div>
-    `, "card-wide setcat-wecom")}
+    `, "card-wide setcat-wecom");
+
+  $("#page").innerHTML = `
+    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-base-300/60 pb-3 mb-4">
+      <div>
+        <h1 class="text-2xl font-bold tracking-tight mb-0.5 flex items-center gap-2">
+          ${ppIcon("cog", "w-6 h-6 text-primary")}
+          <span>系统设置与集成中枢</span>
+        </h1>
+        <p class="text-xs muted">集中管理拓竹云、天气联动、萤石监控、易微联智能插座、打印异常识别及企业微信通知。</p>
+      </div>
+      <button type="button" class="btn btn-primary btn-sm gap-1 shadow-sm" id="sa">
+        <span>💾</span> 保存全部设置
+      </button>
+    </div>
+
+    <div class="pp-settings-layout" id="settings-cards">
+      <div class="pp-settings-cols">
+        <div class="pp-settings-col" id="settings-col-left">
+          ${cardSite}
+          ${cardBambu}
+          ${cardWeather}
+          ${cardAI}
+          ${cardToken}
+          ${cardPomodoro}
+        </div>
+        <div class="pp-settings-col" id="settings-col-right">
+          ${cardEwelink}
+          ${cardEzviz}
+        </div>
+      </div>
+      <div class="pp-settings-wide">
+        ${cardWecom}
+      </div>
     </div>`;
+
+  // 桌面双列自适应平衡：生产环境（易微联有设备列表）左右列预设已齐平（差距 < 100px）；
+  // 若空库/设备数量变化导致左右列高度差超过末尾卡片高度，自动将高列末尾卡片移至短列（聚焦输入时不移动）。
+  const rebalanceSettingsCols = () => {
+    if (window.innerWidth <= 900) return;
+    const left = document.getElementById("settings-col-left");
+    const right = document.getElementById("settings-col-right");
+    const host = document.getElementById("settings-cards");
+    if (!left || !right || !host) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && host.contains(active)) return;
+    if (document.querySelector("#page dialog[open]")) return;
+
+    for (let step = 0; step < 3; step++) {
+      const lh = left.offsetHeight;
+      const rh = right.offsetHeight;
+      const taller = lh > rh ? left : right;
+      const shorter = lh > rh ? right : left;
+      if (taller.children.length <= 1) break;
+      const lastCard = taller.lastElementChild;
+      if (!lastCard || lastCard.classList.contains("setcat-ewelink") || lastCard.classList.contains("setcat-site")) break;
+      const cardH = lastCard.offsetHeight + 20;
+      const curDiff = Math.abs(lh - rh);
+      const nextDiff = Math.abs(curDiff - 2 * cardH);
+      if (curDiff > 220 && nextDiff + 80 < curDiff) {
+        shorter.appendChild(lastCard);
+      } else {
+        break;
+      }
+    }
+  };
+  requestAnimationFrame(rebalanceSettingsCols);
+
+  const intOr = (sel, fallback, minVal = null) => {
+    const raw = $(sel)?.value;
+    if (raw === undefined || raw === null || String(raw).trim() === "") return fallback;
+    const n = Math.round(Number(raw));
+    if (Number.isNaN(n)) return fallback;
+    return minVal != null ? Math.max(minVal, n) : n;
+  };
+  const floatOr = (sel, fallback) => {
+    const raw = $(sel)?.value;
+    if (raw === undefined || raw === null || String(raw).trim() === "") return fallback;
+    const n = Number(raw);
+    return Number.isNaN(n) ? fallback : n;
+  };
+
+  // collect() 严格对齐 internal/store/store.go Settings 结构体，100% 保留全部字段与脱敏密钥
   const collect = () => ({
-    site: { title: $("#st").value },
-    bambu: { region: $("#br").value, account: $("#ba").value, password: $("#bp").value, printer_sn: $("#bsn").value, lan_host: $("#blip")?.value || "", lan_code: $("#blcode")?.value || "" },
-    ewelink: { region: $("#er").value, account: $("#ea").value, password: $("#ep").value, app_id: $("#eid")?.value || "", app_secret: $("#es")?.value || "",
-      actuators: (window.__ewActs || []).map((a) => ({ id: a.id, name: a.name, ref: a.ref, icon: a.icon, role: a.role })) },
-    ezviz: { enabled: $("#ezon") ? $("#ezon").checked : true, app_key: $("#zk").value, app_secret: $("#zs").value, device_serial: $("#zd").value, channel: $("#zc").value, verify_code: $("#zvc")?.value || "", rotation: $("#zr")?.value || "", crop: `${$("#zc_t")?.value||0},${$("#zc_b")?.value||0},${$("#zc_l")?.value||0},${$("#zc_r")?.value||0}` },
-    weather: { name: wPlace?.name || s.weather?.name || "", lat: wPlace?.lat ?? s.weather?.lat ?? 0, lon: wPlace?.lon ?? s.weather?.lon ?? 0, cold_threshold_c: Number($("#wcold")?.value || 0) },
-    pomodoro: { work_min: Math.max(1, Number($("#pm_work")?.value || 25)), break_min: Math.max(1, Number($("#pm_break")?.value || 5)), long_break_min: Math.max(1, Number($("#pm_long")?.value || 15)), long_every: Math.max(1, Number($("#pm_every")?.value || 4)), notify: $("#pm_notify") ? $("#pm_notify").checked : true },
-    air: { token: $("#at").value },
-    desk: { token: $("#dt")?.value || "" },
-    ai: {
-      token: $("#ait")?.value || "",
-      endpoint: $("#ai_endpoint")?.value?.trim() || "",
-      api_key: $("#ai_key")?.value?.trim() || "",
-      model: $("#ai_model")?.value?.trim() || "",
+    site: {
+      title: ($("#st")?.value?.trim()) || s.site?.title || "PandaSpool",
     },
-    automations: { box_always_on: true, print_boost_minutes: Number($("#emin").value), room_on_presence: true, manual_override_minutes: Number($("#emin2")?.value || 0), cold_boost_minutes: Number($("#wcoldmin")?.value || 20), notify_delay_minutes: Number($("#wndelay")?.value || 15), wecom_corpid: $("#wcCorp")?.value || "", wecom_secret: $("#wcSec")?.value || "", wecom_agentid: $("#wcAgent")?.value || "", wecom_aeskey: $("#wcAES")?.value || "", wecom_touser: $("#wcTo")?.value || "" },
+    bambu: {
+      region: $("#br")?.value?.trim() || s.bambu?.region || "cn",
+      account: $("#ba")?.value?.trim() ?? "",
+      password: $("#bp")?.value ?? "",
+      printer_sn: $("#bsn")?.value?.trim() ?? "",
+      access_token: $("#btok")?.value?.trim() || "",
+      lan_host: $("#blip")?.value?.trim() || "",
+      lan_code: $("#blcode")?.value || "",
+    },
+    ewelink: {
+      region: $("#er")?.value?.trim() || s.ewelink?.region || "cn",
+      account: $("#ea")?.value?.trim() ?? "",
+      password: $("#ep")?.value ?? "",
+      app_id: $("#eid")?.value?.trim() ?? "",
+      app_secret: $("#es")?.value ?? "",
+      actuators: (window.__ewActs || ewActs || []).map((a) => ({
+        id: a.id || "",
+        name: a.name || "",
+        ref: a.ref || "",
+        icon: a.icon || "🔌",
+        role: a.role || "",
+      })),
+    },
+    ezviz: {
+      enabled: $("#ezon") ? $("#ezon").checked : Boolean(s.ezviz?.enabled ?? true),
+      app_key: $("#zk")?.value?.trim() ?? "",
+      app_secret: $("#zs")?.value ?? "",
+      device_serial: $("#zd")?.value?.trim() ?? "",
+      channel: $("#zc")?.value?.trim() || "1",
+      verify_code: $("#zvc")?.value || "",
+      rotation: $("#zr")?.value ?? "",
+      crop: `${intOr("#zc_t", 0, 0)},${intOr("#zc_b", 0, 0)},${intOr("#zc_l", 0, 0)},${intOr("#zc_r", 0, 0)}`,
+    },
+    weather: {
+      name: wPlace ? wPlace.name : (s.weather?.name || ""),
+      lat: wPlace ? wPlace.lat : (s.weather?.lat ?? 0),
+      lon: wPlace ? wPlace.lon : (s.weather?.lon ?? 0),
+      cold_threshold_c: floatOr("#wcold", s.weather?.cold_threshold_c ?? 5),
+    },
+    pomodoro: {
+      work_min: intOr("#pm_work", s.pomodoro?.work_min ?? 25, 1),
+      break_min: intOr("#pm_break", s.pomodoro?.break_min ?? 5, 1),
+      long_break_min: intOr("#pm_long", s.pomodoro?.long_break_min ?? 15, 1),
+      long_every: intOr("#pm_every", s.pomodoro?.long_every ?? 4, 1),
+      notify: $("#pm_notify") ? $("#pm_notify").checked : (s.pomodoro?.notify ?? true),
+    },
+    air: { token: $("#at")?.value?.trim() ?? "" },
+    desk: { token: $("#dt")?.value?.trim() ?? "" },
+    ai: {
+      token: $("#ait")?.value?.trim() ?? "",
+      endpoint: $("#ai_endpoint")?.value?.trim() ?? "",
+      api_key: $("#ai_key")?.value?.trim() ?? "",
+      model: $("#ai_model")?.value?.trim() ?? "",
+      provider: s.ai?.provider || "",
+    },
+    automations: {
+      box_always_on: s.automations?.box_always_on ?? true,
+      print_boost_minutes: intOr("#emin", s.automations?.print_boost_minutes ?? 10, 1),
+      room_on_presence: s.automations?.room_on_presence ?? true,
+      manual_override_minutes: intOr("#emin2", s.automations?.manual_override_minutes ?? 30, 0),
+      cold_boost_minutes: intOr("#wcoldmin", s.automations?.cold_boost_minutes ?? 20, 1),
+      notify_delay_minutes: intOr("#wndelay", s.automations?.notify_delay_minutes ?? 15, 1),
+      lark_webhook: s.automations?.lark_webhook || "",
+      pushplus_token: s.automations?.pushplus_token || "",
+      wxpusher_app_token: s.automations?.wxpusher_app_token || "",
+      wxpusher_uid: s.automations?.wxpusher_uid || "",
+      wecom_corpid: $("#wcCorp")?.value?.trim() ?? "",
+      wecom_secret: $("#wcSec")?.value ?? "",
+      wecom_agentid: $("#wcAgent")?.value?.trim() ?? "",
+      wecom_aeskey: $("#wcAES")?.value ?? "",
+      wecom_touser: $("#wcTo")?.value?.trim() ?? "",
+    },
   });
+
+  if ($("#pmsave")) $("#pmsave").onclick = (e) => busy(e.currentTarget, async () => {
+    await api("/api/settings", { method: "PUT", body: collect() });
+    toast("番茄钟设置已保存", "success", { id: "pomo-set" });
+  }, "pomo-set");
+
   if ($("#saveai")) $("#saveai").onclick = (e) => busy(e.currentTarget, async () => {
     await api("/api/settings", { method: "PUT", body: collect() });
-    toast("AI 设置已保存", "success");
-  });
+    toast("AI 设置已保存", "success", { id: "set" });
+  }, "set");
   if ($("#ai-mon-test")) $("#ai-mon-test").onclick = (e) => busy(e.currentTarget, async () => {
     await api("/api/settings", { method: "PUT", body: collect() });
-    toast("正在抓拍并调用视觉模型对比…", "info", { sticky: true });
+    toast("正在抓拍并调用视觉模型对比…", "info", { sticky: true, id: "mon" });
     const d = await api("/api/monitor/test", { method: "POST", body: {} });
     if (d.ok) {
-      toast(d.anomaly ? "⚠️ 判定异常（" + d.level + "）: " + d.desc : "✅ 判定无异常: " + d.desc, d.anomaly ? "warning" : "success");
+      toast(d.anomaly ? "⚠️ 判定异常（" + d.level + "）: " + d.desc : "✅ 判定无异常: " + d.desc, d.anomaly ? "warning" : "success", { id: "mon" });
     } else if (d.error === "baseline") {
-      toast(d.hint, "info");
+      toast(d.hint, "info", { id: "mon" });
     } else {
-      toast(d.hint || d.error || "测试失败", "error");
+      toast(d.hint || d.error || "测试失败", "error", { id: "mon" });
     }
   }, "mon");
+
   // 访问令牌：生成（本地随机 32 位 hex）+ 单独保存
   const genToken = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
   const bindToken = (inp, genId, svId) => {
@@ -3123,21 +3541,24 @@ async function viewSettings(me) {
   };
   bindToken("#at", "#gen-at", "#sv-at");
   bindToken("#dt", "#gen-dt", "#sv-dt");
+
   const saveSite = async () => {
-    await api("/api/settings", { method: "PUT", body: collect() });
-    updateAppTitle($("#st").value.trim());
-    toast("设置已保存", "success", { id: "set" });
+    const payload = collect();
+    await api("/api/settings", { method: "PUT", body: payload });
+    updateAppTitle(payload.site.title);
+    toast("全部设置已保存", "success", { id: "set" });
   };
   $("#ssite").onclick = (e) => busy(e.currentTarget, async () => {
     const title = $("#st").value.trim() || "PandaSpool";
-    await api("/api/settings", { method: "PUT", body: { ...collect(), site: { title } } });
+    $("#st").value = title;
+    await api("/api/settings", { method: "PUT", body: collect() });
     updateAppTitle(title);
     toast("站点名称已生效", "success", { id: "set" });
   }, "set");
   $("#savewh").onclick = (e) => busy(e.currentTarget, async () => {
     await api("/api/settings", { method: "PUT", body: collect() });
     const d = await api("/api/settings/test/wecom", { method: "POST", body: {} });
-    toast(d.hint || "已保存", "success", { id: "set" });
+    toast(d.hint || "通知设置已保存", "success", { id: "set" });
   }, "set");
   $("#testwh").onclick = (e) => busy(e.currentTarget, async () => {
     await api("/api/settings", { method: "PUT", body: collect() });
@@ -3159,6 +3580,7 @@ async function viewSettings(me) {
     toast("正在发送验证码…", "info", { sticky: true, id: "bambu" });
     await api("/api/settings", { method: "PUT", body: collect() });
     const r = await api("/api/settings/bambu/send-code", { method: "POST", body: {} });
+    if (r.error) throw new Error(r.error);
     toast(r.hint || "验证码已发送", "success", { id: "bambu" });
   }, "bambu");
   $("#bver").onclick = (e) => busy(e.currentTarget, async () => {
@@ -3173,9 +3595,9 @@ async function viewSettings(me) {
     const d = describeStatus(await api("/api/settings/bambu/token", { method: "POST", body: { access_token: $("#btok").value } }));
     toast(d.t, d.k, { id: "bambu" });
   }, "bambu");
+
   // ===== 易微联：状态卡 / 执行器表 / 设备列表 =====
   const EW_ROLES = { light: "补光灯", box_always: "常开（一直开）", box_print: "打印联动（打印中开 · 结束后延时关）", room: "仓外·有人感应开" };
-  let ewActs = Array.isArray(s.ewelink.actuators) ? s.ewelink.actuators.map((a) => ({ ...a })) : [];
   let ewDevs = [];
   let ewSt = null;
   let ewPickIdx = -1;
@@ -3210,6 +3632,7 @@ async function viewSettings(me) {
     el.innerHTML = `<div class="flex flex-wrap gap-1.5 items-center">${badges.join("")}</div>${err}`;
   };
   const loadEwStatus = async () => {
+    if ((gen && gen !== window.__routeGen) || route() !== "/settings") return;
     try { ewSt = await api("/api/ewelink/status"); renderEwStatus(); } catch { /* 静默：状态卡只是辅助 */ }
   };
   const renderActs = () => {
@@ -3226,19 +3649,19 @@ async function viewSettings(me) {
         : d.online ? `<span class="badge badge-success badge-xs">在线</span><span class="badge ${d.on ? "badge-primary" : "badge-ghost"} badge-xs">${d.on === null || d.on === undefined ? "—" : d.on ? "开" : "关"}</span>`
         : `<span class="badge badge-error badge-outline badge-xs">离线</span>`;
       const bound = a.ref ? `${d ? `<span class="text-xs">${esc(d.name)}</span> ` : ""}<code class="text-[11px] opacity-70">${esc(a.ref)}</code>` : `<span class="muted text-xs">点「编辑」选通道</span>`;
-      return `<div class="flex items-center gap-2 p-2 rounded-lg bg-base-200/40 border border-base-300">
+      return `<div class="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 p-2 rounded-lg bg-base-200/40 border border-base-300">
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-1.5 flex-wrap"><span>${esc(a.icon || "🔌")}</span><span class="font-medium text-sm">${esc(a.name)}</span>
             <span class="badge badge-ghost badge-xs">${a.role ? esc(EW_ROLES[a.role] || a.role) : "仅手动"}</span>${st}</div>
           <div class="text-xs mt-0.5 truncate">${bound}</div>
         </div>
-        <div class="flex items-center gap-1 shrink-0">
-          <span class="join">
-            <button type="button" class="btn btn-xs join-item ${d?.on ? "btn-primary" : "btn-ghost"}" data-sw="${esc(a.ref)}" data-on="1" ${a.ref ? "" : "disabled"} aria-pressed="${d?.on ? "true" : "false"}" title="${d?.on ? "当前已开" : "点击开启"}">开</button>
-            <button type="button" class="btn btn-xs join-item ${d && d.on === false ? "btn-primary" : "btn-ghost"}" data-sw="${esc(a.ref)}" data-on="0" ${a.ref ? "" : "disabled"} aria-pressed="${d && d.on === false ? "true" : "false"}" title="${d && d.on === false ? "当前已关" : "点击关闭"}">关</button>
+        <div class="flex items-center gap-1 shrink-0 whitespace-nowrap ml-auto">
+          <span class="join whitespace-nowrap">
+            <button type="button" class="btn btn-xs join-item whitespace-nowrap ${d?.on ? "btn-primary" : "btn-ghost"}" data-sw="${esc(a.ref)}" data-on="1" ${a.ref ? "" : "disabled"} aria-pressed="${d?.on ? "true" : "false"}" title="${d?.on ? "当前已开" : "点击开启"}">开</button>
+            <button type="button" class="btn btn-xs join-item whitespace-nowrap ${d && d.on === false ? "btn-primary" : "btn-ghost"}" data-sw="${esc(a.ref)}" data-on="0" ${a.ref ? "" : "disabled"} aria-pressed="${d && d.on === false ? "true" : "false"}" title="${d && d.on === false ? "当前已关" : "点击关闭"}">关</button>
           </span>
-          <button type="button" class="btn btn-xs btn-ghost" data-edit="${i}">编辑</button>
-          <button type="button" class="btn btn-xs btn-ghost text-error" data-del="${i}">删</button>
+          <button type="button" class="btn btn-xs btn-ghost whitespace-nowrap" data-edit="${i}">编辑</button>
+          <button type="button" class="btn btn-xs btn-ghost text-error whitespace-nowrap" data-del="${i}">删</button>
         </div>
       </div>`;
     }).join("")}</div>`;
@@ -3250,20 +3673,20 @@ async function viewSettings(me) {
       el.innerHTML = `<p class="muted text-xs">${ewSt?.logged_in ? "账号下没有设备。先在手机易微联 App 里配网，再点「刷新列表」。" : "登录后这里列出账号下的设备和通道。"}</p>`;
       return;
     }
-    el.innerHTML = `<div class="overflow-x-auto"><table class="table table-zebra table-sm">
-      <thead><tr><th>设备 / 通道</th><th>状态</th><th>绑到哪个执行器</th><th>试一下</th></tr></thead>
+    el.innerHTML = `<div class="overflow-x-auto" tabindex="0" role="region" aria-label="账号下的设备与通道列表"><table class="table table-zebra table-sm w-full">
+      <thead><tr><th class="whitespace-nowrap">设备 / 通道</th><th class="whitespace-nowrap">状态</th><th class="whitespace-nowrap">绑到哪个执行器</th><th class="whitespace-nowrap">试一下</th></tr></thead>
       <tbody>${ewDevs.map((d) => {
         const onTxt = d.on === true ? "开" : d.on === false ? "关" : "—";
         const opts = [`<option value="">不绑定</option>`]
           .concat(ewActs.map((a, i) => `<option value="${i}" ${a.ref === d.id ? "selected" : ""}>${esc(a.icon || "🔌")} ${esc(a.name)}</option>`))
           .concat([`<option value="new">➕ 新建执行器绑这个通道</option>`]);
         return `<tr>
-          <td>${esc(d.name)}<div class="muted text-[11px]"><code>${esc(d.id)}</code>${d.model ? " · " + esc(d.model) : ""}</div></td>
-          <td>${d.online ? '<span class="badge badge-success badge-xs">在线</span>' : '<span class="badge badge-error badge-outline badge-xs">离线</span>'} <span class="text-xs">${onTxt}</span></td>
-          <td><select class="select select-bordered select-xs max-w-[11rem]" data-assign="${esc(d.id)}">${opts.join("")}</select></td>
-          <td><span class="join">
-            <button type="button" class="btn btn-xs join-item ${d.on ? "btn-primary" : "btn-ghost"}" data-sw="${esc(d.id)}" data-on="1" aria-pressed="${d.on ? "true" : "false"}" title="${d.on ? "当前已开" : "点击开启"}">开</button>
-            <button type="button" class="btn btn-xs join-item ${d.on === false ? "btn-primary" : "btn-ghost"}" data-sw="${esc(d.id)}" data-on="0" aria-pressed="${d.on === false ? "true" : "false"}" title="${d.on === false ? "当前已关" : "点击关闭"}">关</button>
+          <td class="min-w-[8.5rem]"><div class="font-medium text-xs">${esc(d.name)}</div><div class="muted text-[11px]"><code>${esc(d.id)}</code>${d.model ? " · " + esc(d.model) : ""}</div></td>
+          <td class="whitespace-nowrap">${d.online ? '<span class="badge badge-success badge-xs">在线</span>' : '<span class="badge badge-error badge-outline badge-xs">离线</span>'} <span class="text-xs whitespace-nowrap">${onTxt}</span></td>
+          <td class="whitespace-nowrap"><select class="select select-bordered select-xs min-w-[7.5rem] max-w-[11rem]" aria-label="将 ${esc(d.name || d.id)} 绑定到执行器" data-assign="${esc(d.id)}">${opts.join("")}</select></td>
+          <td class="whitespace-nowrap"><span class="join whitespace-nowrap">
+            <button type="button" class="btn btn-xs join-item whitespace-nowrap ${d.on ? "btn-primary" : "btn-ghost"}" data-sw="${esc(d.id)}" data-on="1" aria-pressed="${d.on ? "true" : "false"}" title="${d.on ? "当前已开" : "点击开启"}">开</button>
+            <button type="button" class="btn btn-xs join-item whitespace-nowrap ${d.on === false ? "btn-primary" : "btn-ghost"}" data-sw="${esc(d.id)}" data-on="0" aria-pressed="${d.on === false ? "true" : "false"}" title="${d.on === false ? "当前已关" : "点击关闭"}">关</button>
           </span></td>
         </tr>`;
       }).join("")}</tbody></table></div>`;
@@ -3271,6 +3694,7 @@ async function viewSettings(me) {
   const saveActs = async () => {
     await api("/api/settings", { method: "PUT", body: collect() });
     const r = await api("/api/settings");
+    s = r;
     ewActs = Array.isArray(r.ewelink?.actuators) ? r.ewelink.actuators.map((a) => ({ ...a })) : [];
     window.__ewActs = ewActs;
     renderActs();
@@ -3279,16 +3703,21 @@ async function viewSettings(me) {
   const ewSwitch = async (ref, on) => {
     const r = await api("/api/ewelink/switch", { method: "POST", body: { id: ref, on } });
     toast(`${on ? "已开" : "已关"}（服务端回执成功，${r.ms ?? "?"} ms）`, "success", { id: "ew" });
-    // 回执成功：先乐观更新让按钮立刻跟随状态，再按服务端缓存（推送到达后）重绘一次
     const d = devByRef(ref);
     if (d) d.on = on;
     renderActs();
     renderDevices();
-    setTimeout(refreshEwAll, 1500);
+    if (window.__ewRefreshTimeout) clearTimeout(window.__ewRefreshTimeout);
+    window.__ewRefreshTimeout = setTimeout(() => {
+      window.__ewRefreshTimeout = null;
+      refreshEwAll();
+    }, 1500);
   };
   const refreshEwAll = async () => {
+    if ((gen && gen !== window.__routeGen) || route() !== "/settings") return;
     try {
       const r = await api("/api/ewelink/status");
+      if ((gen && gen !== window.__routeGen) || route() !== "/settings") return;
       ewSt = r;
       if (Array.isArray(r.devices) && r.devices.length) ewDevs = r.devices;
       renderActs(); renderDevices(); renderEwStatus();
@@ -3315,7 +3744,6 @@ async function viewSettings(me) {
     const ref = document.querySelector('input[name="ewpick-chan"]:checked')?.value || "";
     const name = $("#ewpick-name").value.trim();
     if (!name) throw new Error("请填名字");
-    // 一个通道只绑一个执行器：先从别的执行器上解绑
     ewActs.forEach((x) => { if (ref && x.ref === ref) x.ref = ""; });
     const a = { name, icon: $("#ewpick-icon").value.trim() || "🔌", role: $("#ewpick-role").value, ref };
     if (ewPickIdx >= 0) ewActs[ewPickIdx] = { ...ewActs[ewPickIdx], ...a };
@@ -3372,6 +3800,7 @@ async function viewSettings(me) {
     ewDevs = r.devices || [];
     ewSt = r.status || ewSt;
     renderDevices(); renderActs(); renderEwStatus();
+    requestAnimationFrame(rebalanceSettingsCols);
   }, "ew");
   $("#ewsave").onclick = (e) => busy(e.currentTarget, async () => {
     await saveActs();
@@ -3381,10 +3810,12 @@ async function viewSettings(me) {
     ewDevs = r.devices || [];
     ewSt = r.status || ewSt;
     renderDevices(); renderActs(); renderEwStatus();
+    requestAnimationFrame(rebalanceSettingsCols);
     toast(`${what}成功：拉到 ${ewDevs.length} 个通道。`, "success", { id: "ew" });
   };
   $("#ewtok").onclick = (e) => busy(e.currentTarget, async () => {
     toast("正在用 token 登录…", "info", { sticky: true, id: "ew" });
+    await api("/api/settings", { method: "PUT", body: collect() });
     const r = await api("/api/settings/ewelink/token", { method: "POST", body: { access_token: $("#etok").value } });
     afterConnect(r, "Token 登录");
   }, "ew");
@@ -3394,19 +3825,25 @@ async function viewSettings(me) {
     const r = await api("/api/settings/test/ewelink", { method: "POST", body: {} });
     afterConnect(r, "连接");
   }, "ew");
-  // 状态卡每 10 秒刷一次（只读内存，不打云端）；离开设置页自动停
+  // 状态卡每 10 秒刷一次（只读内存，不打云端）；离开设置页由 stopSettingsLive 立即清理
   if (window.__ewStatTimer) clearInterval(window.__ewStatTimer);
   window.__ewStatTimer = setInterval(() => {
-    if (!$("#ewstat")) { clearInterval(window.__ewStatTimer); window.__ewStatTimer = null; return; }
+    if (!$("#ewstat") || route() !== "/settings") { stopSettingsLive(); return; }
     loadEwStatus();
   }, 10000);
-  window.__ewActs = ewActs;
   loadEwStatus();
   api("/api/ewelink/devices").then((r) => {
+    if ((gen && gen !== window.__routeGen) || route() !== "/settings") return;
     ewDevs = r.devices || [];
     ewSt = r.status || ewSt;
     renderDevices(); renderActs(); renderEwStatus();
-  }).catch(() => { renderDevices(); renderActs(); });
+    requestAnimationFrame(rebalanceSettingsCols);
+  }).catch(() => {
+    if ((gen && gen !== window.__routeGen) || route() !== "/settings") return;
+    renderDevices(); renderActs();
+    requestAnimationFrame(rebalanceSettingsCols);
+  });
+
   $("#tz").onclick = (e) => busy(e.currentTarget, async () => {
     toast("正在测试萤石…", "info", { sticky: true, id: "ez" });
     await api("/api/settings", { method: "PUT", body: collect() });
@@ -3417,14 +3854,15 @@ async function viewSettings(me) {
   if ($("#ezon")) $("#ezon").onchange = (e) => busy(null, async () => {
     const on = e.target.checked;
     await api("/api/settings", { method: "PUT", body: collect() });
-    e.target.closest("label").querySelector(".label-text").textContent = on ? "已启用" : "已关闭";
-    e.target.closest("label").querySelector(".label-text").classList.toggle("text-base-content/50", !on);
+    const lbl = e.target.closest("label").querySelector(".label-text");
+    lbl.textContent = on ? "已启用" : "已关闭";
+    lbl.classList.toggle("muted", !on);
     toast(on ? "萤石监控已启用" : "萤石监控已关闭：机台页改为单栏布局", "success", { id: "ez" });
   }, "ez");
   // 通知延时：改数字时同步说明文字
   if ($("#wndelay")) $("#wndelay").oninput = (e) => { const t = $("#wndelay-txt"); if (t) t.textContent = e.target.value || "15"; };
+
   // ===== 天气：地区搜索 / 选择 / 刷新 =====
-  let wPlace = s.weather?.lat ? { name: s.weather.name, lat: s.weather.lat, lon: s.weather.lon } : null;
   const renderWStat = (st) => {
     const el = $("#wstat");
     if (!el) return;
@@ -3442,7 +3880,10 @@ async function viewSettings(me) {
     </div>
     <div class="text-xs muted mt-1">${st.cold ? "打印中保持关闭出风净化器，打印结束后开启排气。" : "打印中开启出风净化器，结束后延时关闭。"}</div>`;
   };
-  const loadWStat = async () => { try { renderWStat(await api("/api/weather")); } catch { /* 静默 */ } };
+  const loadWStat = async () => {
+    if ((gen && gen !== window.__routeGen) || route() !== "/settings") return;
+    try { renderWStat(await api("/api/weather")); } catch { /* 静默 */ }
+  };
   if ($("#wsearch")) $("#wsearch").onclick = (e) => busy(e.currentTarget, async () => {
     const r = await api("/api/weather/search?q=" + encodeURIComponent($("#wq").value.trim()));
     const places = r.places || [];
