@@ -454,3 +454,169 @@ func TestWsMsgParams(t *testing.T) {
 		t.Fatalf("array params should be nil: %v", p)
 	}
 }
+
+func TestEnsureNoDeadlockWhenEnsureAPIKeyHits401(t *testing.T) {
+	var logins, profiles int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v2/user/login":
+			n := atomic.AddInt32(&logins, 1)
+			if n == 1 {
+				// 首次登录未返回 apikey，迫使 Ensure() 接着调 ensureAPIKey() -> /v2/user/profile
+				_, _ = w.Write([]byte(`{"error":0,"data":{"at":"at-1","rt":"rt-1","region":"cn"}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"error":0,"data":{"at":"at-2","rt":"rt-2","region":"cn","user":{"apikey":"uk-2"}}}`))
+		case "/v2/user/refresh":
+			_, _ = w.Write([]byte(`{"error":0,"data":{"at":"at-2","rt":"rt-2"}}`))
+		case "/v2/user/profile":
+			p := atomic.AddInt32(&profiles, 1)
+			if p == 1 {
+				_, _ = w.Write([]byte(`{"error":401,"msg":"token kicked"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"error":0,"data":{"region":"cn","user":{"apikey":"uk-2"}}}`))
+		default:
+			t.Fatalf("unexpected path %s", r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+
+	c := New()
+	defer c.Close()
+	c.mu.Lock()
+	c.host = srv.URL
+	c.region = "cn"
+	c.cfg = Config{Region: "cn", Account: "13800138000", Password: "pw", AppID: DefaultAppID, AppSecret: DefaultAppSecret}
+	c.mu.Unlock()
+
+	done := make(chan error, 1)
+	go func() { done <- c.Ensure() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Ensure failed: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Ensure deadlocked on recoverMu during ensureAPIKey 401")
+	}
+	if tk := c.Tokens(); tk.AT != "at-2" || tk.APIKey != "uk-2" {
+		t.Fatalf("unexpected tokens: %+v", tk)
+	}
+}
+
+func TestEnsureRespectsThrottleAndResetThrottle(t *testing.T) {
+	var hits int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		_, _ = w.Write([]byte(`{"error":10014,"msg":"account or password error!"}`))
+	}))
+	defer srv.Close()
+
+	c := New()
+	defer c.Close()
+	c.mu.Lock()
+	c.host = srv.URL
+	c.region = "cn"
+	c.cfg = Config{Region: "cn", Account: "13800138000", Password: "badpw", AppID: DefaultAppID, AppSecret: DefaultAppSecret}
+	c.mu.Unlock()
+
+	if err := c.Ensure(); err == nil {
+		t.Fatal("first Ensure should fail")
+	}
+	firstHits := atomic.LoadInt32(&hits)
+	for i := 0; i < 4; i++ {
+		if err := c.Ensure(); err == nil {
+			t.Fatal("subsequent Ensure should still fail")
+		}
+	}
+	if atomic.LoadInt32(&hits) != firstHits {
+		t.Fatalf("Ensure must not hit CoolKit while throttled/blocked: %d -> %d", firstHits, atomic.LoadInt32(&hits))
+	}
+	c.ResetThrottle()
+	_ = c.Ensure()
+	if atomic.LoadInt32(&hits) <= firstHits {
+		t.Fatal("ResetThrottle should allow manual retry")
+	}
+}
+
+func TestPartialSwitchesPreservesTripleAndIsolatesChannels(t *testing.T) {
+	c := New()
+	defer c.Close()
+	c.mu.Lock()
+	c.devices["1000aaa"] = map[string]any{
+		"deviceid": "1000aaa",
+		"name":     "三联",
+		"online":   true,
+		"extra":    map[string]any{"uiid": 8.0},
+		"params": map[string]any{
+			"switches": []any{
+				map[string]any{"outlet": 0.0, "switch": "off"},
+				map[string]any{"outlet": 1.0, "switch": "off"},
+				map[string]any{"outlet": 2.0, "switch": "off"},
+			},
+		},
+	}
+	c.mu.Unlock()
+
+	// 单通道增量推送只带 outlet 1：三联不能退化成单路，且只记 outlet 1 为外部变化
+	raw, _ := json.Marshal(map[string]any{
+		"switches": []any{map[string]any{"outlet": 1.0, "switch": "on"}},
+	})
+	c.handleWS(wsMsg{Action: "update", DeviceID: "1000aaa", Params: raw})
+
+	chans := c.CachedChannels()
+	if len(chans) != 3 {
+		t.Fatalf("3-gang relay must keep 3 channels after partial update, got %d: %+v", len(chans), chans)
+	}
+	ch0, ok0 := c.Channel("1000aaa:0")
+	ch1, ok1 := c.Channel("1000aaa:1")
+	ch2, ok2 := c.Channel("1000aaa:2")
+	if !ok0 || !ok1 || !ok2 || *ch0.On || !*ch1.On || *ch2.On {
+		t.Fatalf("unexpected channel states: ch0=%+v ch1=%+v ch2=%+v", ch0, ch1, ch2)
+	}
+	if _, ok := c.ExternalChangeAt("1000aaa:1"); !ok {
+		t.Fatal("outlet 1 should be marked as external change")
+	}
+	if _, ok := c.ExternalChangeAt("1000aaa:0"); ok {
+		t.Fatal("outlet 0 did not change and must not be marked")
+	}
+
+	// 手动操作通道 2（例如补光灯）不应锁死通道 0 的自动化
+	c.MarkManual("1000aaa:2")
+	if _, ok := c.ExternalChangeAt("1000aaa:2"); !ok {
+		t.Fatal("outlet 2 should be marked manual")
+	}
+	if _, ok := c.ExternalChangeAt("1000aaa:0"); ok {
+		t.Fatal("outlet 0 must remain unaffected by outlet 2 manual override")
+	}
+}
+
+func TestApplyTokenProbesSecondAppIDWithoutPasswordLogin(t *testing.T) {
+	var logins int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v2/user/login" {
+			atomic.AddInt32(&logins, 1)
+			_, _ = w.Write([]byte(`{"error":10014,"msg":"bad"}`))
+			return
+		}
+		if r.Header.Get("X-CK-Appid") == communityApps[1][0] {
+			_, _ = w.Write([]byte(`{"error":0,"data":{"region":"cn","user":{"apikey":"web-uk"}}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"error":401,"msg":"appid mismatch"}`))
+	}))
+	defer srv.Close()
+
+	c := newTestClient(t, srv)
+	defer c.Close()
+	if err := c.ApplyToken("Bearer web-token-xyz"); err != nil {
+		t.Fatalf("ApplyToken failed: %v", err)
+	}
+	if logins != 0 {
+		t.Fatalf("ApplyToken must not trigger password login recover, got %d logins", logins)
+	}
+	if tk := c.Tokens(); tk.AT != "web-token-xyz" || tk.APIKey != "web-uk" {
+		t.Fatalf("unexpected tokens: %+v", tk)
+	}
+}

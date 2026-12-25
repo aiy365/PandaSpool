@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -13,6 +14,12 @@ import (
 	"time"
 
 	"pandaspool/internal/store"
+)
+
+var (
+	ezvizCaptureHTTPClient = &http.Client{Timeout: 20 * time.Second}
+	visionHTTPClient       = &http.Client{Timeout: 150 * time.Second}
+	ezvizCaptureURL        = "https://open.ys7.com/api/lapp/device/capture"
 )
 
 // 打印异常监控：每 20 分钟抓一张萤石快照，与上一张对比后交给视觉模型
@@ -119,7 +126,7 @@ func (s *Server) monitorTick() {
 		return
 	}
 
-	anomaly, level, desc, raw, err := s.visionCompareMonitor(prev, cur)
+	anomaly, level, desc, raw, err := s.visionCompareMonitor(s.serverCtx(), prev, cur)
 	if err != nil {
 		s.monitorSetResult(&monitorResult{At: time.Now(), Skipped: "视觉调用失败: " + err.Error()})
 		log.Printf("[monitor] 视觉调用失败: %v", err)
@@ -142,12 +149,37 @@ func (s *Server) monitorTick() {
 // printMonitorLoop 每 20 分钟一个监控周期；启动后先等 90 秒（等网络与
 // 萤石凭证就绪），首轮只建基线。
 func (s *Server) printMonitorLoop() {
-	time.Sleep(90 * time.Second)
-	s.monitorTick()
-	for {
-		time.Sleep(monitorInterval)
-		s.monitorTick()
+	defer s.wg.Done()
+	initTimer := time.NewTimer(90 * time.Second)
+	select {
+	case <-s.stopCh:
+		initTimer.Stop()
+		return
+	case <-initTimer.C:
 	}
+	s.safeMonitorTick()
+	ticker := time.NewTicker(monitorInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-s.stopCh:
+			return
+		case <-ticker.C:
+			s.safeMonitorTick()
+		}
+	}
+}
+
+func (s *Server) safeMonitorTick() {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("[monitor] panic recovered: %v", r)
+		}
+	}()
+	if s.stopped() {
+		return
+	}
+	s.monitorTick()
 }
 
 // monitorLastHandler GET /api/monitor/last — 最近一次监控结果。
@@ -170,9 +202,17 @@ func (s *Server) monitorTestHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	w.Header().Set("Content-Type", "application/json")
+	if !s.st.LoadSettings().Ezviz.Enabled {
+		s.monitorMu.Lock()
+		s.monitorPrev = nil
+		s.monitorMu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "disabled", "hint": "萤石监控已在设置里关闭"})
+		return
+	}
 	cur, _, err := s.ezvizCaptureJPEG()
 	if err != nil {
-		json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "capture_failed", "hint": err.Error()})
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "capture_failed", "hint": err.Error()})
 		return
 	}
 	s.monitorMu.Lock()
@@ -183,23 +223,24 @@ func (s *Server) monitorTestHandler(w http.ResponseWriter, r *http.Request) {
 		s.monitorPrev = cur
 		s.monitorPrevAt = time.Now()
 		s.monitorMu.Unlock()
-		json.NewEncoder(w).Encode(map[string]any{
+		_ = json.NewEncoder(w).Encode(map[string]any{
 			"ok":    false,
 			"error": "baseline",
 			"hint":  "已抓拍基线快照；再次点击即进行两图对比识别",
 		})
 		return
 	}
-	anomaly, level, desc, raw, err := s.visionCompareMonitor(prev, cur)
+	anomaly, level, desc, raw, err := s.visionCompareMonitor(r.Context(), prev, cur)
 	if err != nil {
-		json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "ai_call_failed", "hint": err.Error()})
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "ai_call_failed", "hint": err.Error()})
 		return
 	}
 	s.monitorMu.Lock()
 	s.monitorPrev = cur
+	s.monitorPrevAt = time.Now()
 	s.monitorLast = &monitorResult{At: time.Now(), Anomaly: anomaly, Level: level, Desc: desc, Raw: raw}
 	s.monitorMu.Unlock()
-	json.NewEncoder(w).Encode(map[string]any{
+	_ = json.NewEncoder(w).Encode(map[string]any{
 		"ok":      true,
 		"anomaly": anomaly,
 		"level":   level,
@@ -250,9 +291,12 @@ func (s *Server) weComNewsPush(cfg *store.Settings, title, desc, picUrl string) 
 		}
 	}
 	b, _ := json.Marshal(payload)
-	req, _ := http.NewRequest("POST", "https://qyapi.weixin.qq.com/cgi-bin/message/send?access_token="+token, bytes.NewReader(b))
+	req, err := http.NewRequest(http.MethodPost, wecomBaseURL+"/cgi-bin/message/send?access_token="+url.QueryEscape(token), bytes.NewReader(b))
+	if err != nil {
+		return err
+	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := wecomHTTPClient.Do(req)
 	if err != nil {
 		return err
 	}
@@ -288,40 +332,56 @@ func (s *Server) ezvizCaptureJPEG() ([]byte, string, error) {
 	if channel == "" {
 		channel = "1"
 	}
-	form := url.Values{}
-	form.Set("accessToken", token)
-	form.Set("deviceSerial", cfg.Ezviz.DeviceSerial)
-	form.Set("channelNo", channel)
-	res, err := http.PostForm("https://open.ys7.com/api/lapp/device/capture", form)
+	doCapture := func(tok string) (string, string, string, error) {
+		form := url.Values{}
+		form.Set("accessToken", tok)
+		form.Set("deviceSerial", cfg.Ezviz.DeviceSerial)
+		form.Set("channelNo", channel)
+		res, cerr := ezvizCaptureHTTPClient.PostForm(ezvizCaptureURL, form)
+		if cerr != nil {
+			return "", "", "", cerr
+		}
+		defer res.Body.Close()
+		raw, _ := io.ReadAll(res.Body)
+		var parsed struct {
+			Code string `json:"code"`
+			Msg  string `json:"msg"`
+			Data struct {
+				PicUrl string `json:"picUrl"`
+			} `json:"data"`
+		}
+		if jerr := json.Unmarshal(raw, &parsed); jerr != nil {
+			return "", "", "", fmt.Errorf("萤石响应解析失败: %w", jerr)
+		}
+		return parsed.Code, parsed.Msg, parsed.Data.PicUrl, nil
+	}
+	code, msg, picURL, err := doCapture(token)
 	if err != nil {
 		return nil, "", err
 	}
-	defer res.Body.Close()
-	raw, _ := io.ReadAll(res.Body)
-	var parsed struct {
-		Code string `json:"code"`
-		Msg  string `json:"msg"`
-		Data struct {
-			PicUrl string `json:"picUrl"`
-		} `json:"data"`
+	if code == "10002" || code == "10001" {
+		token, err = s.ez.RefreshNow()
+		if err != nil {
+			return nil, "", fmt.Errorf("萤石 token 刷新: %w", err)
+		}
+		code, msg, picURL, err = doCapture(token)
+		if err != nil {
+			return nil, "", err
+		}
 	}
-	if err := json.Unmarshal(raw, &parsed); err != nil {
-		return nil, "", fmt.Errorf("萤石响应解析失败: %w", err)
+	if code != "200" && code != "20006" && code != "0" {
+		return nil, "", fmt.Errorf("萤石抓拍失败(%s): %s", code, msg)
 	}
-	if parsed.Code != "200" && parsed.Code != "20006" && parsed.Code != "0" {
-		return nil, "", fmt.Errorf("萤石抓拍失败(%s): %s", parsed.Code, parsed.Msg)
-	}
-	if parsed.Data.PicUrl == "" {
+	if picURL == "" {
 		return nil, "", fmt.Errorf("萤石未返回抓拍地址")
 	}
 	for attempt := 0; attempt < 2; attempt++ {
-		client := &http.Client{Timeout: 20 * time.Second}
-		resp, gerr := client.Get(parsed.Data.PicUrl)
+		resp, gerr := ezvizCaptureHTTPClient.Get(picURL)
 		if gerr == nil {
 			jpeg, rerr := io.ReadAll(resp.Body)
 			resp.Body.Close()
 			if rerr == nil && len(jpeg) > 1024 && jpeg[0] == 0xFF && jpeg[1] == 0xD8 {
-				return jpeg, parsed.Data.PicUrl, nil
+				return jpeg, picURL, nil
 			}
 		}
 		time.Sleep(time.Second)
@@ -331,7 +391,10 @@ func (s *Server) ezvizCaptureJPEG() ([]byte, string, error) {
 
 // visionCompareMonitor 把两张快照发给视觉模型（DeepSeek OpenAI 兼容格式，
 // image_url 传 base64 data URL）对比判断。返回 anomaly/level/desc 与原文。
-func (s *Server) visionCompareMonitor(prevJPEG, curJPEG []byte) (anomaly bool, level, desc, raw string, err error) {
+func (s *Server) visionCompareMonitor(ctx context.Context, prevJPEG, curJPEG []byte) (anomaly bool, level, desc, raw string, err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	cfg := s.st.LoadSettings()
 	if cfg.AI.APIKey == "" {
 		return false, "", "", "", fmt.Errorf("未配置 Vision API Key（设置页 AI 视觉识别）")
@@ -371,15 +434,14 @@ func (s *Server) visionCompareMonitor(prevJPEG, curJPEG []byte) (anomaly bool, l
 	reqBody, _ := json.Marshal(payload)
 
 	reqURL := strings.TrimRight(endpoint, "/") + "/chat/completions"
-	httpReq, err := http.NewRequest(http.MethodPost, reqURL, bytes.NewReader(reqBody))
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL, bytes.NewReader(reqBody))
 	if err != nil {
 		return false, "", "", "", err
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Authorization", "Bearer "+cfg.AI.APIKey)
 
-	client := &http.Client{Timeout: 150 * time.Second}
-	resp, err := client.Do(httpReq)
+	resp, err := visionHTTPClient.Do(httpReq)
 	if err != nil {
 		return false, "", "", "", err
 	}

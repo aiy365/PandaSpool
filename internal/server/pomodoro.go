@@ -10,6 +10,40 @@ import (
 	"pandaspool/internal/store"
 )
 
+var pomoLoc = func() *time.Location {
+	if loc, err := time.LoadLocation("Asia/Shanghai"); err == nil {
+		return loc
+	}
+	return time.FixedZone("CST", 8*3600)
+}()
+
+func pomoTodayAt(t time.Time) string {
+	return t.In(pomoLoc).Format("2006-01-02")
+}
+
+func (s *Server) now() time.Time {
+	if s != nil && s.pomoNow != nil {
+		return s.pomoNow()
+	}
+	return time.Now()
+}
+
+func pomodoroNormalizedCfg(cfg store.Settings) store.Settings {
+	if cfg.Pomodoro.WorkMin <= 0 {
+		cfg.Pomodoro.WorkMin = 25
+	}
+	if cfg.Pomodoro.BreakMin <= 0 {
+		cfg.Pomodoro.BreakMin = 5
+	}
+	if cfg.Pomodoro.LongBreakMin <= 0 {
+		cfg.Pomodoro.LongBreakMin = 15
+	}
+	if cfg.Pomodoro.LongEvery <= 0 {
+		cfg.Pomodoro.LongEvery = 4
+	}
+	return cfg
+}
+
 // 番茄钟：状态机跑在中枢（持久化到 meta，重启不丢），Node B 屏幕 / 网页 / 手机都是遥控器+显示器。
 // 设备每轮询 /api/desk 拿 {phase, ends_at, server_time}，本地按 server_time 偏移每秒走秒，
 // 不依赖中枢每秒推送；按钮通过 /api/pomodoro/action 回传。
@@ -20,21 +54,36 @@ type pomodoroState struct {
 	Remaining int    `json:"remaining"`  // 暂停时剩余秒
 	Round     int    `json:"round"`      // 当前第几轮（1 起）
 	DoneToday int    `json:"done_today"` // 今日完成番茄数
-	Day       string `json:"day"`        // done_today 归零依据 YYYY-MM-DD
+	Day       string `json:"day"`        // done_today 归零依据 YYYY-MM-DD（Asia/Shanghai）
 }
 
 const pomodoroMetaKey = "pomodoro"
 
 func (s *Server) pomodoroLoad() pomodoroState {
+	return s.pomodoroLoadAt(s.now())
+}
+
+func (s *Server) pomodoroLoadAt(now time.Time) pomodoroState {
 	var st pomodoroState
 	if raw, err := s.st.GetMeta(pomodoroMetaKey); err == nil && raw != "" {
 		_ = json.Unmarshal([]byte(raw), &st)
 	}
-	if st.Day != time.Now().Format("2006-01-02") {
-		st.Day, st.DoneToday = time.Now().Format("2006-01-02"), 0
+	today := pomoTodayAt(now)
+	prevDay := st.Day
+	if st.Day != today {
+		st.Day, st.DoneToday = today, 0
+		if prevDay != "" {
+			s.pomodoroSave(st)
+		}
 	}
 	if st.Phase == "" {
 		st.Phase = "idle"
+	}
+	if st.Remaining < 0 {
+		st.Remaining = 0
+	}
+	if st.DoneToday < 0 {
+		st.DoneToday = 0
 	}
 	return st
 }
@@ -53,6 +102,9 @@ func (p pomodoroState) remainingSec(now int64) int {
 	case p.Phase == "" || p.Phase == "idle":
 		return 0
 	case p.Paused:
+		if p.Remaining < 0 {
+			return 0
+		}
 		return p.Remaining
 	}
 	r := int(p.EndsAt - now)
@@ -64,14 +116,23 @@ func (p pomodoroState) remainingSec(now int64) int {
 
 // pomodoroView 给接口用的快照：状态 + 时长设置 + 服务器时间（设备用它校准本地走秒）。
 func (s *Server) pomodoroView(cfg store.Settings) map[string]any {
-	st := s.pomodoroLoad()
-	now := time.Now().Unix()
+	s.pomoMu.Lock()
+	defer s.pomoMu.Unlock()
+	return s.pomodoroViewLocked(cfg)
+}
+
+func (s *Server) pomodoroViewLocked(cfg store.Settings) map[string]any {
+	cfg = pomodoroNormalizedCfg(cfg)
+	nowT := s.now()
+	st := s.pomodoroLoadAt(nowT)
+	now := nowT.Unix()
 	total := cfg.Pomodoro.WorkMin * 60
 	if st.Phase == "break" {
 		total = cfg.Pomodoro.BreakMin * 60
 	} else if st.Phase == "long_break" {
 		total = cfg.Pomodoro.LongBreakMin * 60
 	}
+	next := s.pomodoroNext(st.Phase, st.Round, cfg)
 	return map[string]any{
 		"phase":            st.Phase,
 		"paused":           st.Paused,
@@ -85,9 +146,9 @@ func (s *Server) pomodoroView(cfg store.Settings) map[string]any {
 		"work_min":         cfg.Pomodoro.WorkMin,
 		"break_min":        cfg.Pomodoro.BreakMin,
 		"long_break_min":   cfg.Pomodoro.LongBreakMin,
-		"next_phase":       s.pomodoroNext(st.Phase, st.Round, cfg),
+		"next_phase":       next,
 		"phase_label":      pomodoroPhaseLabel(st.Phase),
-		"next_phase_label": pomodoroPhaseLabel(s.pomodoroNext(st.Phase, st.Round, cfg)),
+		"next_phase_label": pomodoroPhaseLabel(next),
 	}
 }
 
@@ -105,7 +166,11 @@ func pomodoroPhaseLabel(phase string) string {
 
 // pomodoroNext 一个阶段结束后的下一阶段：专注→（每 long_every 个一次长休息｜短休息）；休息→idle。
 func (s *Server) pomodoroNext(phase string, round int, cfg store.Settings) string {
+	cfg = pomodoroNormalizedCfg(cfg)
 	if phase == "work" {
+		if round <= 0 {
+			round = 1
+		}
 		if cfg.Pomodoro.LongEvery > 0 && round%cfg.Pomodoro.LongEvery == 0 {
 			return "long_break"
 		}
@@ -115,6 +180,7 @@ func (s *Server) pomodoroNext(phase string, round int, cfg store.Settings) strin
 }
 
 func (s *Server) pomodoroMinutes(phase string, cfg store.Settings) int {
+	cfg = pomodoroNormalizedCfg(cfg)
 	switch phase {
 	case "work":
 		return cfg.Pomodoro.WorkMin
@@ -129,12 +195,17 @@ func (s *Server) pomodoroMinutes(phase string, cfg store.Settings) int {
 // pomodoroFinish 结束当前阶段并进入下一阶段（正常到点或"跳过"都走这里）。
 // Round 语义：专注中 = 当前轮次；休息/空闲 = 下一轮次。长休息按"刚完成的那一轮"是否被 long_every 整除判断。
 func (s *Server) pomodoroFinish(st *pomodoroState, cfg store.Settings) {
-	now := time.Now().Unix()
+	cfg = pomodoroNormalizedCfg(cfg)
+	now := s.now().Unix()
 	finished := st.Phase
-	next := s.pomodoroNext(finished, st.Round, cfg)
+	completedRound := st.Round
+	if completedRound <= 0 {
+		completedRound = 1
+	}
+	next := s.pomodoroNext(finished, completedRound, cfg)
 	if finished == "work" {
 		st.DoneToday++
-		st.Round++
+		st.Round = completedRound + 1
 	}
 	if min := s.pomodoroMinutes(next, cfg); min > 0 {
 		st.Phase, st.Paused, st.EndsAt, st.Remaining = next, false, now+int64(min*60), min*60
@@ -143,15 +214,16 @@ func (s *Server) pomodoroFinish(st *pomodoroState, cfg store.Settings) {
 	}
 	s.pomodoroSave(*st)
 	if cfg.Pomodoro.Notify {
-		go s.pomodoroNotify(finished, next, *st, cfg)
+		snap := *st
+		go s.pomodoroNotify(finished, next, completedRound, snap, cfg)
 	}
 }
 
-func (s *Server) pomodoroNotify(finished, next string, st pomodoroState, cfg store.Settings) {
+func (s *Server) pomodoroNotify(finished, next string, completedRound int, st pomodoroState, cfg store.Settings) {
 	var title, desc string
 	switch finished {
 	case "work":
-		title = fmt.Sprintf("🍅 第 %d 个番茄完成", st.Round)
+		title = fmt.Sprintf("🍅 第 %d 个番茄完成", completedRound)
 		desc = fmt.Sprintf("今日已完成 %d 个。%s %d 分钟。", st.DoneToday, pomodoroPhaseLabel(next), s.pomodoroMinutes(next, cfg))
 	default:
 		title = "☕ 休息结束"
@@ -184,30 +256,44 @@ func (s *Server) pomodoroNotify(finished, next string, st pomodoroState, cfg sto
 
 // pomodoroTick 每 10 秒由 automate 调一次：到点自动切换阶段。
 func (s *Server) pomodoroTick() {
-	cfg := s.st.LoadSettings()
-	st := s.pomodoroLoad()
-	if st.running() && time.Now().Unix() >= st.EndsAt {
+	s.pomoMu.Lock()
+	defer s.pomoMu.Unlock()
+	cfg := pomodoroNormalizedCfg(s.st.LoadSettings())
+	nowT := s.now()
+	st := s.pomodoroLoadAt(nowT)
+	if st.running() && nowT.Unix() >= st.EndsAt {
+		prevPhase := st.Phase
 		s.pomodoroFinish(&st, cfg)
-		log.Printf("[pomodoro] %s 结束 -> %s（今日 %d）", pomodoroPhaseLabel(st.Phase), st.Phase, st.DoneToday)
+		log.Printf("[pomodoro] %s 结束 -> %s（今日 %d）", pomodoroPhaseLabel(prevPhase), st.Phase, st.DoneToday)
 	}
 }
 
 // pomodoroAction start / pause / resume / toggle / skip / reset。
 func (s *Server) pomodoroAction(action string) (map[string]any, error) {
-	cfg := s.st.LoadSettings()
-	st := s.pomodoroLoad()
-	now := time.Now().Unix()
+	s.pomoMu.Lock()
+	defer s.pomoMu.Unlock()
+	return s.pomodoroActionLocked(action)
+}
+
+func (s *Server) pomodoroActionLocked(action string) (map[string]any, error) {
+	cfg := pomodoroNormalizedCfg(s.st.LoadSettings())
+	nowT := s.now()
+	st := s.pomodoroLoadAt(nowT)
+	now := nowT.Unix()
 	switch action {
 	case "start":
 		if st.Phase == "" || st.Phase == "idle" {
-			if st.Round == 0 {
+			if st.Round <= 0 {
 				st.Round = 1
 			}
+			dur := cfg.Pomodoro.WorkMin * 60
 			st.Phase, st.Paused = "work", false
-			st.EndsAt, st.Remaining = now+int64(cfg.Pomodoro.WorkMin*60), cfg.Pomodoro.WorkMin*60
+			st.EndsAt, st.Remaining = now+int64(dur), dur
 		} else if st.Paused {
+			rem := max(0, st.Remaining)
 			st.Paused = false
-			st.EndsAt = now + int64(st.Remaining)
+			st.Remaining = rem
+			st.EndsAt = now + int64(rem)
 		} else {
 			return nil, fmt.Errorf("番茄钟正在计时中")
 		}
@@ -221,35 +307,39 @@ func (s *Server) pomodoroAction(action string) (map[string]any, error) {
 		if !st.Paused {
 			return nil, fmt.Errorf("番茄钟没有暂停")
 		}
+		rem := max(0, st.Remaining)
 		st.Paused = false
-		st.EndsAt = now + int64(st.Remaining)
+		st.Remaining = rem
+		st.EndsAt = now + int64(rem)
 	case "toggle":
 		if st.Phase == "" || st.Phase == "idle" {
-			return s.pomodoroAction("start")
+			return s.pomodoroActionLocked("start")
 		}
 		if st.Paused {
-			return s.pomodoroAction("resume")
+			return s.pomodoroActionLocked("resume")
 		}
-		return s.pomodoroAction("pause")
+		return s.pomodoroActionLocked("pause")
 	case "skip":
 		if st.Phase == "" || st.Phase == "idle" {
 			return nil, fmt.Errorf("番茄钟没有在计时")
 		}
 		s.pomodoroFinish(&st, cfg)
+		return s.pomodoroViewLocked(cfg), nil
 	case "reset":
 		st = pomodoroState{Phase: "idle", DoneToday: st.DoneToday, Day: st.Day}
 	default:
 		return nil, fmt.Errorf("不认识的番茄钟操作: %s", action)
 	}
 	s.pomodoroSave(st)
-	return s.pomodoroView(cfg), nil
+	return s.pomodoroViewLocked(cfg), nil
 }
 
 // ---- HTTP ----
 
 // pomodoroStatus GET /api/pomodoro — 当前状态（会话 / AI 令牌 / 桌面令牌任一）。
 func (s *Server) pomodoroStatus(w http.ResponseWriter, r *http.Request) {
-	json.NewEncoder(w).Encode(s.pomodoroView(s.st.LoadSettings()))
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(s.pomodoroView(s.st.LoadSettings()))
 }
 
 // pomodoroActionHandler POST /api/pomodoro/action {"action":"start|pause|resume|toggle|skip|reset"}
@@ -268,5 +358,6 @@ func (s *Server) pomodoroActionHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v["ok"] = true
-	json.NewEncoder(w).Encode(v)
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(v)
 }

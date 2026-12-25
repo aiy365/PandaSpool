@@ -7,7 +7,13 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"time"
+)
+
+var (
+	wecomHTTPClient = &http.Client{Timeout: 15 * time.Second}
+	wecomBaseURL    = "https://qyapi.weixin.qq.com"
 )
 
 // tickNotifications 每 10 秒巡检一次。现在只保留一个自动提醒：
@@ -29,10 +35,14 @@ func (s *Server) tickNotifications() {
 		endedAt, _ = time.Parse(time.RFC3339, endStr)
 	}
 
-	if endedAt.IsZero() || time.Since(endedAt) <= time.Duration(delay)*time.Minute || s.notifiedPrintEnd.Equal(endedAt) {
+	s.mu.Lock()
+	alreadyNotified := !endedAt.IsZero() && s.notifiedPrintEnd.Equal(endedAt)
+	if endedAt.IsZero() || s.now().Sub(endedAt) <= time.Duration(delay)*time.Minute || alreadyNotified {
+		s.mu.Unlock()
 		return
 	}
 	s.notifiedPrintEnd = endedAt
+	s.mu.Unlock()
 	go s.sendWebhookNotification(fmt.Sprintf("✅ 打印任务 - 已完成 %d 分钟", delay), st)
 }
 
@@ -80,9 +90,12 @@ func (s *Server) weComSend(payload map[string]any) error {
 		return err
 	}
 	b, _ := json.Marshal(payload)
-	req, _ := http.NewRequest("POST", "https://qyapi.weixin.qq.com/cgi-bin/message/send?access_token="+token, bytes.NewReader(b))
+	req, err := http.NewRequest(http.MethodPost, wecomBaseURL+"/cgi-bin/message/send?access_token="+url.QueryEscape(token), bytes.NewReader(b))
+	if err != nil {
+		return err
+	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := wecomHTTPClient.Do(req)
 	if err != nil {
 		return err
 	}

@@ -42,6 +42,7 @@ PandaSpool 面向 3D 打印农场和硬核玩家，解决几件拓竹生态里�
 - **空气**：ESP32 探头上报 PM2.5/温湿度/人体存在，GB/T 18883 对照
 - **通知**：企业微信自建应用，打印结束 N 分钟后自动推送（默认 15，可配；文本卡片，无配图）
 - **打印异常监控**：打印中每 20 分钟抓拍对比，视觉模型判定异常推送企业微信
+- **番茄钟**：状态机常驻中枢（持久化到 SQLite，重启不丢），机台页、手机与桌面副屏共享倒计时与轮次，阶段结束可推送企业微信提醒
 
 ## 快速开始
 
@@ -79,7 +80,8 @@ go build -o pandaspool ./cmd/pandaspool
 | 易微联 | App 同一套账号 | 点「连接并拉取设备」后在设备列表里把每个通道绑到一个执行器（三联会拆成三路）；令牌到期自动续期，不用每月重登；密码登录报 407 时改用网页版 Token |
 | 萤石 | AppKey/Secret + 设备序列号 | 验证码在设备底部标签；画面支持旋转与上下左右裁切；右上角开关关掉后机台页不再显示视频卡片（单栏布局），打印异常抓拍同时停用 |
 | 天气 | 搜索并点选地区 | 室外气温每 15 分钟更新；设低温阈值（默认 5°C）与低温时打印结束后排气时长（默认 20 分钟）；通知延时在企业微信卡片里改（默认 15 分钟） |
-| 企业微信 | 企业ID + 应用Secret + AgentID + AESKey | 按"接收消息"URL 校验流程配置，用于图片推送 |
+| 企业微信 | 企业ID + 应用Secret + AgentID + AESKey | 按"接收消息"URL 校验流程配置；用于打印完成延时通知、打印异常告警及番茄钟阶段提醒 |
+| 番茄钟 | 专注 / 短休息 / 长休息时长与长休间隔 | 中枢统一计时，网页与桌面屏幕同步走秒，可开关阶段结束企业微信提醒 |
 | 空气探头 | 复制空气令牌到 ESP32 固件 | `POST /api/ingest/air`，格式见 [`firmware/air-post.example.json`](firmware/air-post.example.json) |
 | 桌面端令牌 | 生成后填入 DeskBadges 等桌面客户端 | 与空气令牌相互独立，支持一键生成；`GET /api/desk` 同时接受 AI 令牌与桌面端令牌 |
 
@@ -107,13 +109,13 @@ go build -o pandaspool ./cmd/pandaspool
 | 端点 | 鉴权 | 用途 |
 |---|---|---|
 | `GET /api/health` | 无 | 健康检查 |
-| `POST /api/ingest/air` | 空气令牌 (Bearer) | ESP32 上报空气数据 |
-| `GET /api/ai/materials` | AI 令牌 (Bearer) | 全量耗材档案（只读） |
-| `POST /api/ai/drafts` | AI 令牌 (Bearer) | 提交参数草稿（仅草稿，待人工确认） |
-| `GET /llms.txt` | AI 令牌 (Bearer) | 给 AI 看的自述文档 |
-| `GET /api/desk` | AI 令牌 / 桌面端令牌 (Bearer) | 桌面托盘轮询的机台摘要 |
-| `GET /api/camera/a1.jpeg` | 会话 Cookie | A1 内置摄像头快照（需局域网直连） |
-| 其余 `/api/*` | 会话 Cookie | 页面功能 |
+| `POST /api/ingest/air` | 空气令牌 (Bearer) | ESP32 探头上报空气数据 |
+| `GET /api/air` | 会话 Cookie / 空气令牌 (Bearer) | 拉取最近空气采样序列 |
+| `GET /api/desk` | 会话 Cookie / AI 令牌 / 桌面端令牌 (Bearer) | 桌面托盘与副屏轮询的机台、空气与番茄钟摘要（兼容扁平与嵌套字段） |
+| `GET /api/pomodoro` | 会话 Cookie / AI 令牌 / 桌面端令牌 (Bearer) | 获取番茄钟当前阶段、剩余秒数与服务器时间 |
+| `POST /api/pomodoro/action` | 会话 Cookie / AI 令牌 / 桌面端令牌 (Bearer) | 控制番茄钟（`start` / `pause` / `resume` / `toggle` / `skip` / `reset`） |
+| `GET /api/camera/a1.jpeg` | 会话 Cookie / AI 令牌 / 桌面端令牌 (Bearer) | A1 内置摄像头快照（需局域网直连） |
+| 其余 `/api/*` | 会话 Cookie | 页面功能与系统设置 |
 
 ---
 
@@ -131,6 +133,7 @@ go build -o pandaspool ./cmd/pandaspool
 - **Environment automation**: exhaust/purifier auto-on while printing, delayed auto-off, fill light, presence sensing via eWeLink relays — driven by a cloud WebSocket feed (true device state, receipts for every command), with refresh-token chaining so one login lasts indefinitely. Below a configurable outdoor temperature the purifier stays off during the print and runs for N minutes after it ends (Open-Meteo, no API key).
 - **Workshop air**: ESP32 probes report PM2.5 / temperature / humidity / presence; GB/T 18883 reference and ECharts trends.
 - **Print anomaly monitoring**: periodic Ezviz snapshots compared by a vision model during printing, alerts pushed to WeCom.
+- **Hub Pomodoro timer**: persistent server-side Pomodoro state machine shared across the web UI and desktop/ESP32 companion displays (`/api/pomodoro`, `/api/desk`), with optional WeCom notifications on phase completion.
 - **Zero-ops stack**: Go stdlib + pure-Go SQLite (WAL) + vanilla JS SPA embedded via `go:embed`. One binary, one data directory.
 
 **Run it**

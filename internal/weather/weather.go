@@ -23,13 +23,14 @@ type Place struct {
 // Client 用 Open-Meteo（免密钥）查当前气温，带 15 分钟缓存；
 // 自动化每 10 秒巡检一次，不能每次都打外网。
 type Client struct {
-	mu        sync.Mutex
-	place     Place
-	temp      float64
-	at        time.Time
-	err       string
-	fetchedAt time.Time
-	http      *http.Client
+	mu               sync.Mutex
+	place            Place
+	temp             float64
+	at               time.Time
+	err              string
+	fetchedAt        time.Time
+	http             *http.Client
+	forecastEndpoint string
 }
 
 var sharedHTTP = &http.Client{Timeout: 15 * time.Second}
@@ -43,6 +44,15 @@ var (
 )
 
 func New() *Client { return &Client{http: sharedHTTP} }
+
+// SetTestForecastForServerTest 供 server 层单测指向本地天气模拟服务。
+func (c *Client) SetTestForecastForServerTest(endpoint, name string, lat, lon float64) {
+	c.mu.Lock()
+	c.forecastEndpoint = endpoint
+	c.place = Place{Name: name, Lat: lat, Lon: lon}
+	c.temp, c.at, c.err, c.fetchedAt = 0, time.Time{}, "", time.Time{}
+	c.mu.Unlock()
+}
 
 func (c *Client) Configure(p Place) {
 	c.mu.Lock()
@@ -84,11 +94,18 @@ func (c *Client) get(force bool) (float64, time.Time, error) {
 	}
 	if !force && !c.fetchedAt.IsZero() && time.Since(c.fetchedAt) < cacheTTL {
 		if c.err != "" {
+			if !c.at.IsZero() && time.Since(c.at) < time.Hour {
+				return c.temp, c.at, nil
+			}
 			return 0, c.at, fmt.Errorf("%s", c.err)
 		}
 		return c.temp, c.at, nil
 	}
-	temp, err := fetchTemp(c.http, c.place.Lat, c.place.Lon)
+	endpoint := forecastURL
+	if c.forecastEndpoint != "" {
+		endpoint = c.forecastEndpoint
+	}
+	temp, err := fetchTempFrom(c.http, endpoint, c.place.Lat, c.place.Lon)
 	c.fetchedAt = time.Now()
 	if err != nil {
 		// 失败时保留旧值（1 小时内还能用），只记错误
@@ -125,8 +142,8 @@ func (c *Client) Status() map[string]any {
 	return out
 }
 
-func fetchTemp(hc *http.Client, lat, lon float64) (float64, error) {
-	u := fmt.Sprintf("%s?latitude=%.4f&longitude=%.4f&current=temperature_2m&timezone=auto", forecastURL, lat, lon)
+func fetchTempFrom(hc *http.Client, endpoint string, lat, lon float64) (float64, error) {
+	u := fmt.Sprintf("%s?latitude=%.4f&longitude=%.4f&current=temperature_2m&timezone=auto", endpoint, lat, lon)
 	res, err := hc.Get(u)
 	if err != nil {
 		return 0, err
@@ -164,7 +181,12 @@ func Search(q string) ([]Place, error) {
 	}
 	defer res.Body.Close()
 	body, _ := io.ReadAll(res.Body)
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("地理编码 HTTP %d: %s", res.StatusCode, truncate(string(body), 120))
+	}
 	var parsed struct {
+		Error   bool   `json:"error"`
+		Reason  string `json:"reason"`
 		Results []struct {
 			Name    string  `json:"name"`
 			Country string  `json:"country"`
@@ -176,6 +198,9 @@ func Search(q string) ([]Place, error) {
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
 		return nil, fmt.Errorf("地理编码返回无法解析: %s", truncate(string(body), 120))
+	}
+	if parsed.Error {
+		return nil, fmt.Errorf("地理编码错误: %s", parsed.Reason)
 	}
 	out := []Place{}
 	for _, r := range parsed.Results {

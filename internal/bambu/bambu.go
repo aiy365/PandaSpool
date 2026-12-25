@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -14,6 +15,11 @@ import (
 	"time"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
+)
+
+var (
+	bambuHTTPClient = &http.Client{Timeout: 15 * time.Second}
+	apiBaseOverride string
 )
 
 type Client struct {
@@ -71,12 +77,34 @@ func (c *Client) ConfigureLAN(lanHost, lanCode, sn string) {
 func (c *Client) Configure(region, account, password, sn, token string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.region, c.account, c.password, c.sn = region, account, password, strings.TrimSpace(sn)
-	if strings.TrimSpace(token) != "" {
-		c.token = strings.TrimSpace(token)
+	account = strings.TrimSpace(account)
+	sn = strings.TrimSpace(sn)
+	token = strings.TrimSpace(token)
+	accChanged := c.account != "" && account != c.account
+	pwChanged := c.account != "" && c.password != "" && password != "" && password != c.password
+	c.region, c.account, c.password, c.sn = region, account, password, sn
+	if token != "" {
+		if token != c.token {
+			c.token = token
+			c.userID, c.mqttUser = "", ""
+		}
 		if u := jwtUsername(c.token); u != "" {
 			c.userID, c.mqttUser = u, u
 		}
+	} else if accChanged || pwChanged {
+		c.token, c.userID, c.mqttUser = "", "", ""
+		c.needCode = false
+		c.err = ""
+	}
+}
+
+func (c *Client) Close() {
+	c.mu.Lock()
+	old := c.mqtt
+	c.mqtt = nil
+	c.mu.Unlock()
+	if old != nil {
+		old.Disconnect(250)
 	}
 }
 
@@ -197,20 +225,29 @@ func PrintingFromState(gcode, stage string) bool {
 
 func (c *Client) Reconnect() {
 	c.mu.Lock()
-	if c.mqtt != nil {
-		c.mqtt.Disconnect(250)
-		c.mqtt = nil
-	}
+	old := c.mqtt
+	c.mqtt = nil
 	account, password, sn, region, token := c.account, c.password, c.sn, c.region, c.token
+	lanOk := c.lanHost != "" && c.lanCode != ""
 	c.mu.Unlock()
+	if old != nil {
+		old.Disconnect(250)
+	}
 	if sn == "" {
 		return
 	}
 	if token != "" {
-		user := resolveMQTTUser(region, token)
+		user := ""
+		if !lanOk {
+			user = resolveMQTTUser(region, token)
+		} else {
+			user = jwtUsername(token)
+		}
 		c.mu.Lock()
-		c.userID = user
-		c.mqttUser = user
+		if user != "" {
+			c.userID = user
+			c.mqttUser = user
+		}
 		c.needCode = false
 		c.err = ""
 		c.mu.Unlock()
@@ -219,10 +256,11 @@ func (c *Client) Reconnect() {
 	}
 	if account == "" || password == "" {
 		// 无云端凭据时：配置了局域网直连则直接走打印机本机 MQTT
-		c.mu.RLock()
-		lanOk := c.lanHost != "" && c.lanCode != ""
-		c.mu.RUnlock()
 		if lanOk {
+			c.mu.Lock()
+			c.needCode = false
+			c.err = ""
+			c.mu.Unlock()
 			c.startMQTT()
 		}
 		return
@@ -232,6 +270,9 @@ func (c *Client) Reconnect() {
 		c.mu.Lock()
 		c.err = err.Error()
 		c.mu.Unlock()
+		if lanOk {
+			c.startMQTT()
+		}
 		return
 	}
 	if need {
@@ -239,6 +280,9 @@ func (c *Client) Reconnect() {
 		c.needCode = true
 		c.err = "拓竹要求验证码：先点「发送验证码」，手机/邮箱收到后填入再点「用验证码登录」"
 		c.mu.Unlock()
+		if lanOk {
+			c.startMQTT()
+		}
 		return
 	}
 	c.startMQTT()
@@ -379,6 +423,18 @@ func (c *Client) startMQTT() {
 	region, sn, lanHost, lanCode := c.region, c.sn, c.lanHost, c.lanCode
 	token, user := c.token, c.mqttUser
 	c.mu.RUnlock()
+	if sn == "" {
+		return
+	}
+	if lanHost != "" && lanCode != "" {
+		addr := lanHost
+		if _, _, err := net.SplitHostPort(addr); err != nil {
+			addr = net.JoinHostPort(addr, "8883")
+		}
+		c.connectMQTT("ssl://"+addr, "bblp", lanCode,
+			&tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: true}, sn)
+		return
+	}
 	if token == "" {
 		return
 	}
@@ -387,11 +443,6 @@ func (c *Client) startMQTT() {
 		c.mu.Lock()
 		c.mqttUser = user
 		c.mu.Unlock()
-	}
-	if lanHost != "" && lanCode != "" {
-		c.connectMQTT("ssl://"+lanHost+":8883", "bblp", lanCode,
-			&tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: true}, sn)
-		return
 	}
 	if user == "" {
 		c.mu.Lock()
@@ -417,12 +468,15 @@ func (c *Client) connectMQTT(broker, user, pass string, tlsCfg *tls.Config, sn s
 	opts.SetCleanSession(true)
 	opts.SetTLSConfig(tlsCfg)
 	opts.SetKeepAlive(30 * time.Second)
+	opts.SetConnectTimeout(10 * time.Second)
 	opts.SetAutoReconnect(true)
 	opts.SetConnectRetry(true)
 	opts.SetConnectRetryInterval(5 * time.Second)
-	opts.SetConnectionLostHandler(func(_ mqtt.Client, err error) {
+	opts.SetConnectionLostHandler(func(cli mqtt.Client, err error) {
 		c.mu.Lock()
-		c.err = "mqtt: " + err.Error()
+		if c.mqtt == cli && err != nil {
+			c.err = "mqtt: " + err.Error()
+		}
 		c.mu.Unlock()
 	})
 	opts.SetOnConnectHandler(func(cli mqtt.Client) {
@@ -432,24 +486,39 @@ func (c *Client) connectMQTT(broker, user, pass string, tlsCfg *tls.Config, sn s
 		_ = cli.Publish(req, 0, false, `{"pushing":{"sequence_id":"1","command":"pushall"}}`)
 		_ = cli.Publish(req, 0, false, `{"info":{"sequence_id":"2","command":"get_version"}}`)
 		c.mu.Lock()
-		c.err = ""
+		if c.mqtt == nil || c.mqtt == cli {
+			c.err = ""
+		}
 		c.mu.Unlock()
 	})
 	cli := mqtt.NewClient(opts)
-	if tok := cli.Connect(); tok.Wait() && tok.Error() != nil {
-		c.mu.Lock()
-		c.err = tok.Error().Error()
-		c.mu.Unlock()
-		return
-	}
 	c.mu.Lock()
+	old := c.mqtt
 	c.mqtt = cli
 	c.mu.Unlock()
+	if old != nil && old != cli {
+		old.Disconnect(250)
+	}
+	if tok := cli.Connect(); tok.WaitTimeout(12*time.Second) && tok.Error() != nil {
+		c.mu.Lock()
+		if c.mqtt == cli {
+			c.err = tok.Error().Error()
+			c.mqtt = nil
+		}
+		c.mu.Unlock()
+		cli.Disconnect(100)
+		return
+	}
 }
 
 func (c *Client) onMessage(_ mqtt.Client, m mqtt.Message) {
+	c.InjectReportForTest(m.Payload())
+}
+
+// InjectReportForTest 供单测注入一条打印机 MQTT report JSON 报文。
+func (c *Client) InjectReportForTest(payload []byte) {
 	var raw map[string]any
-	if err := json.Unmarshal(m.Payload(), &raw); err != nil {
+	if err := json.Unmarshal(payload, &raw); err != nil {
 		return
 	}
 	print := map[string]any{}
@@ -469,6 +538,11 @@ func (c *Client) applyPrint(print map[string]any) {
 		c.snapshot = map[string]any{}
 	}
 	prev, _ := c.snapshot["gcode_state"].(string)
+	prevStage := ""
+	if s, ok := c.snapshot["stage"]; ok && s != nil {
+		prevStage = fmt.Sprint(s)
+	}
+	wasActive := PrintingFromState(prev, prevStage) || (prev != "" && !isEndedGcode(prev))
 	merge := func(key string, v any) {
 		if v == nil {
 			return
@@ -537,9 +611,13 @@ func (c *Client) applyPrint(print map[string]any) {
 	}
 	c.updated = time.Now()
 	cur, _ := c.snapshot["gcode_state"].(string)
-	if isActiveGcode(cur) {
+	curStage := ""
+	if s, ok := c.snapshot["stage"]; ok && s != nil {
+		curStage = fmt.Sprint(s)
+	}
+	if PrintingFromState(cur, curStage) {
 		c.printEnd = time.Time{}
-	} else if c.printEnd.IsZero() && isEndedGcode(cur) && (isActiveGcode(prev) || (prev != "" && !strings.EqualFold(prev, cur))) {
+	} else if c.printEnd.IsZero() && isEndedGcode(cur) && wasActive {
 		c.printEnd = time.Now()
 	}
 }
@@ -687,7 +765,7 @@ func fetchPreferenceUID(region, token string) string {
 			req.Header.Set(k, v)
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
-		res, err := http.DefaultClient.Do(req)
+		res, err := bambuHTTPClient.Do(req)
 		if err != nil {
 			continue
 		}
@@ -741,6 +819,9 @@ func redactUser(u string) string {
 }
 
 func apiBase(region string) string {
+	if apiBaseOverride != "" {
+		return apiBaseOverride
+	}
 	if region != "" && region != "cn" {
 		return "https://api.bambulab.com"
 	}
@@ -753,7 +834,7 @@ func postJSON(url string, payload any) ([]byte, int, error) {
 	for k, v := range slicerHeaders() {
 		req.Header.Set(k, v)
 	}
-	res, err := http.DefaultClient.Do(req)
+	res, err := bambuHTTPClient.Do(req)
 	if err != nil {
 		return nil, 0, err
 	}

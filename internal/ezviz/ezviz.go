@@ -17,6 +17,8 @@ import (
 // 调用方拿到这个错应当强制刷新一次再试。
 var ErrTokenInvalid = errors.New("ezviz token 过期或被作废")
 
+var ezvizHTTPClient = &http.Client{Timeout: 15 * time.Second}
+
 type Client struct {
 	mu     sync.Mutex
 	appKey string
@@ -33,7 +35,13 @@ func New() *Client { return &Client{} }
 func (c *Client) Configure(appKey, secret string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.appKey, c.secret = strings.TrimSpace(appKey), strings.TrimSpace(secret)
+	appKey, secret = strings.TrimSpace(appKey), strings.TrimSpace(secret)
+	if (c.appKey != "" && appKey != c.appKey) || (c.secret != "" && secret != c.secret) {
+		c.token = ""
+		c.expire = time.Time{}
+		c.err = ""
+	}
+	c.appKey, c.secret = appKey, secret
 }
 
 func (c *Client) OnTokenRefresh(f func(at string, expireAt time.Time)) {
@@ -95,7 +103,7 @@ func (c *Client) fetchToken(key, secret string) (string, error) {
 	form := url.Values{}
 	form.Set("appKey", key)
 	form.Set("appSecret", secret)
-	res, err := http.PostForm("https://open.ys7.com/api/lapp/token/get", form)
+	res, err := ezvizHTTPClient.PostForm("https://open.ys7.com/api/lapp/token/get", form)
 	if err != nil {
 		return "", err
 	}
@@ -141,7 +149,7 @@ func (c *Client) DeviceInfo(accessToken, deviceSerial string) (*DeviceInfo, erro
 	form := url.Values{}
 	form.Set("accessToken", accessToken)
 	form.Set("deviceSerial", deviceSerial)
-	res, err := http.PostForm("https://open.ys7.com/api/lapp/device/info", form)
+	res, err := ezvizHTTPClient.PostForm("https://open.ys7.com/api/lapp/device/info", form)
 	if err != nil {
 		return nil, err
 	}

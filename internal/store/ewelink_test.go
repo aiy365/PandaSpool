@@ -120,3 +120,143 @@ func TestSaveSettingsEWeLinkTokenRules(t *testing.T) {
 		t.Fatalf("Redact: %+v", red.EWeLink)
 	}
 }
+
+func TestOpenPragmas(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	var jm string
+	var syncMode, fk, bt int
+	if err := st.DB.QueryRow(`PRAGMA journal_mode`).Scan(&jm); err != nil || jm != "wal" {
+		t.Fatalf("journal_mode=%q err=%v", jm, err)
+	}
+	if err := st.DB.QueryRow(`PRAGMA synchronous`).Scan(&syncMode); err != nil || syncMode != 1 {
+		t.Fatalf("synchronous=%d (want 1=NORMAL) err=%v", syncMode, err)
+	}
+	if err := st.DB.QueryRow(`PRAGMA foreign_keys`).Scan(&fk); err != nil || fk != 1 {
+		t.Fatalf("foreign_keys=%d err=%v", fk, err)
+	}
+	if err := st.DB.QueryRow(`PRAGMA busy_timeout`).Scan(&bt); err != nil || bt != 5000 {
+		t.Fatalf("busy_timeout=%d err=%v", bt, err)
+	}
+}
+
+func TestRedactAndRoundTripAllSecretsAndCredentialInvalidation(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	cfg := DefaultSettings()
+	cfg.Site.Title = `Panda "Hub"`
+	cfg.Bambu.Account = "bambu@example.com"
+	cfg.Bambu.Password = "bambu-pw"
+	cfg.Bambu.LanHost = "192.168.1.88"
+	cfg.Bambu.LanCode = "12345678"
+	cfg.EWeLink.Account = "13800138000"
+	cfg.EWeLink.Password = "ew-pw"
+	cfg.EWeLink.AppID = "app-1"
+	cfg.EWeLink.AppSecret = "ew-app-sec"
+	cfg.Ezviz.AppKey = "ez-key"
+	cfg.Ezviz.AppSecret = "ez-sec"
+	cfg.Ezviz.VerifyCode = "ABCDEF"
+	cfg.Air.Token = "air-tok-1"
+	cfg.AI.Token = "ai-tok-1"
+	cfg.AI.APIKey = "sk-vision-1"
+	cfg.Desk.Token = "desk-tok-1"
+	cfg.Weather.Name = "北京"
+	cfg.Weather.Lat = 39.9
+	cfg.Weather.Lon = 116.4
+	cfg.Weather.ColdThresholdC = 0 // 显式 0°C 冰点阈值必须保留
+	cfg.Automations.WeComSecret = "wc-sec"
+	cfg.Automations.WeComAESKey = "wc-aes"
+	cfg.Automations.LarkWebhook = "https://open.feishu.cn/hook/sec"
+	cfg.Automations.PushPlusToken = "pp-tok"
+	cfg.Automations.WxPusherAppToken = "wx-tok"
+	if err := st.SaveSettings(cfg); err != nil {
+		t.Fatal(err)
+	}
+	// 第二步写入登录后的持久化令牌
+	cfg = st.LoadSettings()
+	cfg.Bambu.AccessToken = "bambu-at-1"
+	cfg.EWeLink.AccessToken = "ew-at-1"
+	cfg.EWeLink.RefreshToken = "ew-rt-1"
+	cfg.EWeLink.UserAPIKey = "ew-uk-1"
+	cfg.EWeLink.TokenIssuedAt = 1700000000
+	cfg.Ezviz.AccessToken = "ez-at-1"
+	cfg.Ezviz.TokenExpireAt = 1800000000000
+	if err := st.SaveSettings(cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	red := Redact(st.LoadSettings())
+	for name, val := range map[string]string{
+		"Bambu.Password":       red.Bambu.Password,
+		"Bambu.AccessToken":    red.Bambu.AccessToken,
+		"Bambu.LanCode":        red.Bambu.LanCode,
+		"EWeLink.Password":     red.EWeLink.Password,
+		"EWeLink.AppSecret":    red.EWeLink.AppSecret,
+		"EWeLink.AccessToken":  red.EWeLink.AccessToken,
+		"EWeLink.RefreshToken": red.EWeLink.RefreshToken,
+		"EWeLink.UserAPIKey":   red.EWeLink.UserAPIKey,
+		"Ezviz.AppSecret":      red.Ezviz.AppSecret,
+		"Ezviz.VerifyCode":     red.Ezviz.VerifyCode,
+		"Ezviz.AccessToken":    red.Ezviz.AccessToken,
+		"Air.Token":            red.Air.Token,
+		"AI.Token":             red.AI.Token,
+		"AI.APIKey":            red.AI.APIKey,
+		"Desk.Token":           red.Desk.Token,
+		"WeComSecret":          red.Automations.WeComSecret,
+		"WeComAESKey":          red.Automations.WeComAESKey,
+		"LarkWebhook":          red.Automations.LarkWebhook,
+		"PushPlusToken":        red.Automations.PushPlusToken,
+		"WxPusherAppToken":     red.Automations.WxPusherAppToken,
+	} {
+		if val != "********" {
+			t.Fatalf("%s not redacted: got %q", name, val)
+		}
+	}
+
+	// 把脱敏后的 "********" 原样 PUT 回 SaveSettings：所有真实密钥与 token 均不得丢失或被误判为改密码
+	if err := st.SaveSettings(red); err != nil {
+		t.Fatal(err)
+	}
+	after := st.LoadSettings()
+	if after.Bambu.Password != "bambu-pw" || after.Bambu.AccessToken != "bambu-at-1" || after.Bambu.LanCode != "12345678" {
+		t.Fatalf("bambu secrets lost on ******** round-trip: %+v", after.Bambu)
+	}
+	if after.EWeLink.Password != "ew-pw" || after.EWeLink.AccessToken != "ew-at-1" || after.EWeLink.RefreshToken != "ew-rt-1" || after.EWeLink.UserAPIKey != "ew-uk-1" {
+		t.Fatalf("ewelink secrets wiped on ******** round-trip: %+v", after.EWeLink)
+	}
+	if after.Ezviz.AppSecret != "ez-sec" || after.Ezviz.VerifyCode != "ABCDEF" || after.Ezviz.AccessToken != "ez-at-1" {
+		t.Fatalf("ezviz secrets lost on ******** round-trip: %+v", after.Ezviz)
+	}
+	if after.Air.Token != "air-tok-1" || after.AI.Token != "ai-tok-1" || after.AI.APIKey != "sk-vision-1" || after.Desk.Token != "desk-tok-1" {
+		t.Fatalf("tokens lost on ******** round-trip: air=%s ai=%s key=%s desk=%s", after.Air.Token, after.AI.Token, after.AI.APIKey, after.Desk.Token)
+	}
+	if after.Automations.WeComSecret != "wc-sec" || after.Automations.WeComAESKey != "wc-aes" || after.Automations.LarkWebhook != "https://open.feishu.cn/hook/sec" {
+		t.Fatalf("automation secrets lost: %+v", after.Automations)
+	}
+	if after.Weather.ColdThresholdC != 0 {
+		t.Fatalf("explicit 0°C cold threshold must be preserved, got %v", after.Weather.ColdThresholdC)
+	}
+
+	// 修改拓竹账号与萤石 AppKey：旧 AccessToken 应立即失效
+	chg := Redact(after)
+	chg.Bambu.Account = "other@example.com"
+	chg.Ezviz.AppKey = "ez-key-2"
+	if err := st.SaveSettings(chg); err != nil {
+		t.Fatal(err)
+	}
+	afterChg := st.LoadSettings()
+	if afterChg.Bambu.AccessToken != "" {
+		t.Fatalf("changing Bambu account must invalidate stale AccessToken, got %q", afterChg.Bambu.AccessToken)
+	}
+	if afterChg.Ezviz.AccessToken != "" || afterChg.Ezviz.TokenExpireAt != 0 {
+		t.Fatalf("changing Ezviz AppKey must invalidate stale AccessToken, got %+v", afterChg.Ezviz)
+	}
+}

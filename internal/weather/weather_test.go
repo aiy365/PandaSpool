@@ -74,9 +74,11 @@ func TestFetchFailureKeepsRecentValue(t *testing.T) {
 	c.mu.Lock()
 	c.fetchedAt = time.Now().Add(-time.Hour)
 	c.mu.Unlock()
-	// 旧值 1 小时内仍可用，不把自动化打断
-	if temp, _, err := c.Current(); err != nil || temp != 3.5 {
-		t.Fatalf("should keep recent value: %v %v", temp, err)
+	// 旧值 1 小时内仍可用，且连续多次轮询（每 10 秒 automate）都应继续返回旧值
+	for i := 0; i < 3; i++ {
+		if temp, _, err := c.Current(); err != nil || temp != 3.5 {
+			t.Fatalf("call %d should keep recent value: %v %v", i, temp, err)
+		}
 	}
 	c.mu.Lock()
 	c.at = time.Now().Add(-2 * time.Hour)
@@ -106,5 +108,18 @@ func TestSearchParsesPlaces(t *testing.T) {
 	}
 	if _, err := Search(""); err == nil {
 		t.Fatal("空关键词应报错")
+	}
+}
+
+func TestSearchHandlesHTTPError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "upstream down", http.StatusBadGateway)
+	}))
+	defer srv.Close()
+	old := geocodeURL
+	geocodeURL = srv.URL
+	defer func() { geocodeURL = old }()
+	if _, err := Search("北京"); err == nil {
+		t.Fatal("HTTP 502 应报错")
 	}
 }

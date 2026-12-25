@@ -63,7 +63,7 @@ func (a *CloudAdapter) request(method, path string, body any) ([]byte, error) {
 	req.Header.Set("User-Agent", "BBL-Slicer/1.9.0")
 	req.Header.Set("Authorization", "Bearer "+a.token)
 
-	res, err := http.DefaultClient.Do(req)
+	res, err := bambuHTTPClient.Do(req)
 	if err != nil {
 		return nil, err
 	}

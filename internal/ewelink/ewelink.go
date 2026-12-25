@@ -159,11 +159,38 @@ func (c *Client) Tokens() Tokens {
 // Connected 实时连接是否在线（server 据此决定走 WS query 还是 REST 快照兜底）。
 func (c *Client) Connected() bool { return c.ws.connected() }
 
+// Close 优雅关闭后台实时连接循环。
+func (c *Client) Close() { c.ws.close() }
+
+// ResetThrottle 手动触发连接测试时清除失败退避与锁定标记。
+func (c *Client) ResetThrottle() {
+	c.mu.Lock()
+	c.recoverBlocked = false
+	c.recoverErr = nil
+	c.recoverFailAt = time.Time{}
+	c.mu.Unlock()
+}
+
+// SetTestServerForServerTest 供 server 层单测指向本地 httptest.Server（绝不连真实酷宅云端）。
+func (c *Client) SetTestServerForServerTest(host, token string) {
+	c.mu.Lock()
+	c.host = host
+	c.region = "cn"
+	c.token = token
+	c.issuedAt = time.Now()
+	if c.cfg.AppID == "" {
+		c.cfg.AppID = DefaultAppID
+	}
+	if c.cfg.AppSecret == "" {
+		c.cfg.AppSecret = DefaultAppSecret
+	}
+	c.mu.Unlock()
+}
+
 // Configure 在每次保存设置后调用。账号/密码真的变了才作废内存里的 token，
 // 否则保留内存里更新的那份（避免每次保存设置都把刚续期的 token 回滚成库里的旧值）。
 func (c *Client) Configure(cfg Config) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	old := c.cfg
 	c.cfg = cfg
 	if c.cfg.AppID == "" {
@@ -179,9 +206,13 @@ func (c *Client) Configure(cfg Config) {
 	if accChanged || pwChanged {
 		// 换了账号/密码：旧凭据全部作废，这次也不再采用配置里的旧 token
 		c.token, c.rt, c.apiKey, c.issuedAt = "", "", "", time.Time{}
+		c.devices = map[string]map[string]any{}
+		c.devicesAt = time.Time{}
 		c.err = ""
 		c.recoverErr, c.recoverFailAt = nil, time.Time{}
 		c.recoverBlocked = false
+		c.mu.Unlock()
+		c.ws.dropCurrent()
 		c.ws.start(c.wsRun)
 		return
 	}
@@ -210,6 +241,7 @@ func (c *Client) Configure(cfg Config) {
 			c.issuedAt = time.Unix(cfg.TokenIssuedAt, 0)
 		}
 	}
+	c.mu.Unlock()
 	c.ws.start(c.wsRun)
 }
 
@@ -422,7 +454,7 @@ func (c *Client) ApplyToken(at string) error {
 			} `json:"user"`
 			Region string `json:"region"`
 		}
-		if err := c.call(http.MethodGet, "/v2/user/profile", nil, &prof); err != nil {
+		if _, err := c.once(http.MethodGet, "/v2/user/profile", nil, &prof); err != nil {
 			last = err
 			continue
 		}
@@ -435,6 +467,8 @@ func (c *Client) ApplyToken(at string) error {
 		}
 		c.mu.Unlock()
 		c.applyTokens(Tokens{AT: at, APIKey: prof.User.APIKey, IssuedAt: time.Now()})
+		c.ws.dropCurrent()
+		c.ws.start(c.wsRun)
 		return nil
 	}
 	c.mu.Lock()
@@ -571,6 +605,9 @@ func (c *Client) applyTokens(t Tokens) {
 	c.mu.Lock()
 	c.token, c.rt, c.apiKey, c.issuedAt = t.AT, t.RT, t.APIKey, t.IssuedAt
 	c.err = ""
+	c.recoverBlocked = false
+	c.recoverErr = nil
+	c.recoverFailAt = time.Time{}
 	c.lastOK = time.Now()
 	f := c.onRefresh
 	c.mu.Unlock()
@@ -587,21 +624,25 @@ func (c *Client) recover(dead string) error {
 	c.mu.Lock()
 	cur, hasRT, hasPW := c.token, c.rt != "", c.cfg.Account != "" && c.cfg.Password != ""
 	blocked := c.recoverBlocked
+	prevErr := c.recoverErr
+	failAt := c.recoverFailAt
 	c.mu.Unlock()
 	if cur != "" && cur != dead {
 		return nil
 	}
 	if blocked {
-		return c.recoverErr
+		if prevErr != nil {
+			return prevErr
+		}
+		return errors.New("易微联凭据不可用，请到设置页检查账号或密码")
 	}
 	// 刚失败过（5 分钟内）就别再打酷宅：密码错时每 30 秒登录一轮会被封 IP
-	if c.recoverErr != nil && time.Since(c.recoverFailAt) < 5*time.Minute {
-		return c.recoverErr
+	if prevErr != nil && time.Since(failAt) < 5*time.Minute {
+		return prevErr
 	}
 	var last error
 	if hasRT {
 		if last = c.refreshToken(); last == nil {
-			c.recoverErr = nil
 			return nil
 		}
 	}
@@ -613,15 +654,14 @@ func (c *Client) recover(dead string) error {
 				last = err
 			}
 		} else {
-			c.recoverErr = nil
 			return nil
 		}
 	}
 	if last == nil {
 		last = errors.New("易微联令牌已失效，且没有可用的刷新令牌或密码：请到设置页重新登录")
 	}
-	c.recoverErr, c.recoverFailAt = last, time.Now()
 	c.mu.Lock()
+	c.recoverErr, c.recoverFailAt = last, time.Now()
 	c.err = last.Error()
 	c.mu.Unlock()
 	return last
@@ -632,6 +672,8 @@ func (c *Client) Maintain() error {
 	if err := c.Ensure(); err != nil {
 		return err
 	}
+	c.recoverMu.Lock()
+	defer c.recoverMu.Unlock()
 	c.mu.Lock()
 	issuedAt, hasRT := c.issuedAt, c.rt != ""
 	c.mu.Unlock()
@@ -642,6 +684,8 @@ func (c *Client) Maintain() error {
 }
 
 // Ensure 保证有一个 token；没有就按 refresh → 密码 的顺序补。
+// 注意：必须在释放 recoverMu 之后再调 ensureAPIKey()，否则 ensureAPIKey 撞到 401/402
+// 进 recover() 会自锁死。
 func (c *Client) Ensure() error {
 	c.mu.Lock()
 	ok := c.token != ""
@@ -649,18 +693,40 @@ func (c *Client) Ensure() error {
 	if ok {
 		return nil
 	}
+	if err := c.ensureTokenLocked(); err != nil {
+		return err
+	}
+	return c.ensureAPIKey()
+}
+
+func (c *Client) ensureTokenLocked() error {
 	c.recoverMu.Lock()
 	defer c.recoverMu.Unlock()
 	c.mu.Lock()
-	ok = c.token != ""
+	ok := c.token != ""
+	blocked := c.recoverBlocked
+	prevErr := c.recoverErr
+	failAt := c.recoverFailAt
 	c.mu.Unlock()
 	if ok {
 		return nil
 	}
+	if blocked {
+		if prevErr != nil {
+			return prevErr
+		}
+		return errors.New("易微联凭据不可用，请到设置页检查账号或密码")
+	}
+	if prevErr != nil && time.Since(failAt) < 5*time.Minute {
+		return prevErr
+	}
 	if err := c.Login(); err != nil {
+		c.mu.Lock()
+		c.recoverErr, c.recoverFailAt = err, time.Now()
+		c.mu.Unlock()
 		return err
 	}
-	return c.ensureAPIKey()
+	return nil
 }
 
 // ensureAPIKey 补用户 apikey（旧版本升级时库里没有；WebSocket 握手必需）。
@@ -925,26 +991,41 @@ func itemParams(item map[string]any) map[string]any {
 	return params
 }
 
-// ExternalChangeAt 返回该设备最近一次"不是本系统触发"的开关变化时间（App 手动 / 物理键）。
+func chanKey(id string, outlet *int) string {
+	if outlet != nil {
+		return fmt.Sprintf("%s:%d", id, *outlet)
+	}
+	return id
+}
+
+// ExternalChangeAt 返回该通道（或单路设备）最近一次"不是本系统触发"的开关变化时间（App 手动 / 物理键）。
 func (c *Client) ExternalChangeAt(ref string) (time.Time, bool) {
-	id, _, err := parseRef(ref)
+	id, outlet, err := parseRef(ref)
 	if err != nil {
 		return time.Time{}, false
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if t, ok := c.extChange[chanKey(id, outlet)]; ok {
+		return t, true
+	}
+	if outlet == nil {
+		if t, ok := c.extChange[id+":0"]; ok {
+			return t, true
+		}
+	}
 	t, ok := c.extChange[id]
 	return t, ok
 }
 
-// MarkManual 把刚刚的一次网页手动开关记为"人工覆盖"，自动化在覆盖窗口内不抢回。
+// MarkManual 把刚刚的一次网页手动开关记为"人工覆盖"，自动化在覆盖窗口内不抢回该通道。
 func (c *Client) MarkManual(ref string) {
-	id, _, err := parseRef(ref)
+	id, outlet, err := parseRef(ref)
 	if err != nil {
 		return
 	}
 	c.mu.Lock()
-	c.extChange[id] = time.Now()
+	c.extChange[chanKey(id, outlet)] = time.Now()
 	c.mu.Unlock()
 }
 
@@ -1101,7 +1182,7 @@ func (c *Client) Switch(ref string, on bool) error {
 		}
 	}
 	c.mu.Lock()
-	c.selfPend[deviceID] = time.Now()
+	c.selfPend[chanKey(deviceID, outlet)] = time.Now()
 	c.mu.Unlock()
 
 	if c.ws.connected() {
@@ -1208,8 +1289,50 @@ func (c *Client) clearErr() {
 	c.mu.Unlock()
 }
 
+func (c *Client) isSelfPendingLocked(deviceID string, outlet *int) bool {
+	if outlet != nil {
+		if t, ok := c.selfPend[chanKey(deviceID, outlet)]; ok && time.Since(t) <= 15*time.Second {
+			return true
+		}
+	}
+	if t, ok := c.selfPend[deviceID]; ok && time.Since(t) <= 15*time.Second {
+		return true
+	}
+	return false
+}
+
+func asSwitchSlice(v any) ([]map[string]any, bool) {
+	switch s := v.(type) {
+	case []any:
+		out := make([]map[string]any, 0, len(s))
+		for _, elem := range s {
+			if m, ok := elem.(map[string]any); ok {
+				cp := make(map[string]any, len(m))
+				for k, val := range m {
+					cp[k] = val
+				}
+				out = append(out, cp)
+			}
+		}
+		return out, true
+	case []map[string]any:
+		out := make([]map[string]any, 0, len(s))
+		for _, m := range s {
+			cp := make(map[string]any, len(m))
+			for k, val := range m {
+				cp[k] = val
+			}
+			out = append(out, cp)
+		}
+		return out, true
+	default:
+		return nil, false
+	}
+}
+
 // mergeParams 把推送/查询回来的 params 合并进设备缓存。
-// pushed=true 表示是设备主动上报：如果不是本系统刚下发的结果，就记为"外部变化"。
+// pushed=true 表示是设备主动上报：如果不是本系统刚下发的结果，就按具体通道记为"外部变化"。
+// 对多联设备的 switches 数组按 outlet 增量合并，避免单通道部分推送把三联覆盖成单路。
 func (c *Client) mergeParams(deviceID string, params map[string]any, pushed bool) {
 	if deviceID == "" || len(params) == 0 {
 		return
@@ -1225,25 +1348,52 @@ func (c *Client) mergeParams(deviceID string, params map[string]any, pushed bool
 	if item["params"] == nil {
 		item["params"] = cur
 	}
-	changed := false
-	switchChanged := false
+	now := time.Now()
 	for k, v := range params {
-		if k == "switch" || k == "switches" {
-			if !reflect.DeepEqual(cur[k], v) {
-				switchChanged = true
+		if k == "switches" {
+			incoming, ok := asSwitchSlice(v)
+			if !ok {
+				cur[k] = v
+				continue
 			}
+			existing, _ := asSwitchSlice(cur["switches"])
+			byOutlet := map[int]int{}
+			merged := make([]any, 0, max(len(existing), len(incoming)))
+			for i, em := range existing {
+				byOutlet[asInt(em["outlet"])] = i
+				merged = append(merged, em)
+			}
+			for _, im := range incoming {
+				outIdx := asInt(im["outlet"])
+				newSw := str(im["switch"])
+				if pos, found := byOutlet[outIdx]; found {
+					em := merged[pos].(map[string]any)
+					oldSw := str(em["switch"])
+					for fk, fv := range im {
+						em[fk] = fv
+					}
+					if pushed && newSw != "" && oldSw != newSw && !c.isSelfPendingLocked(deviceID, &outIdx) {
+						c.extChange[chanKey(deviceID, &outIdx)] = now
+					}
+				} else {
+					byOutlet[outIdx] = len(merged)
+					merged = append(merged, im)
+					if pushed && len(existing) > 0 && newSw != "" && !c.isSelfPendingLocked(deviceID, &outIdx) {
+						c.extChange[chanKey(deviceID, &outIdx)] = now
+					}
+				}
+			}
+			cur["switches"] = merged
+			continue
 		}
-		if !reflect.DeepEqual(cur[k], v) {
-			changed = true
+		if k == "switch" {
+			if pushed && !reflect.DeepEqual(cur[k], v) && !c.isSelfPendingLocked(deviceID, nil) {
+				c.extChange[deviceID] = now
+			}
 		}
 		cur[k] = v
 	}
-	item["ts_push"] = time.Now().Unix()
-	if pushed && changed && switchChanged {
-		if t, ok := c.selfPend[deviceID]; !ok || time.Since(t) > 15*time.Second {
-			c.extChange[deviceID] = time.Now()
-		}
-	}
+	item["ts_push"] = now.Unix()
 }
 
 func (c *Client) setOnline(deviceID string, online bool) {

@@ -18,12 +18,14 @@ import (
 // wsState 保存实时连接与"等待回执"表。锁只保护 conn / waiters / fails，
 // 绝不在持锁时回调 Client（避免与 Client.mu 形成锁序环）。
 type wsState struct {
-	mu      sync.Mutex
-	conn    *websocket.Conn
-	waiters map[string]chan wsResp
-	writes  sync.Mutex // gorilla 要求同一时刻只有一个写者
-	started sync.Once
-	fails   int
+	mu        sync.Mutex
+	conn      *websocket.Conn
+	waiters   map[string]chan wsResp
+	writes    sync.Mutex // gorilla 要求同一时刻只有一个写者
+	started   sync.Once
+	closeOnce sync.Once
+	stopCh    chan struct{}
+	fails     int
 	// 本轮断开开始的时刻（连接成功清零）；界面用它决定何时提示"实时连接断开"
 	downSince time.Time
 }
@@ -59,11 +61,53 @@ func (m *wsMsg) params() map[string]any {
 }
 
 func newWSState() *wsState {
-	return &wsState{waiters: map[string]chan wsResp{}, downSince: time.Now()}
+	return &wsState{
+		waiters:   map[string]chan wsResp{},
+		downSince: time.Now(),
+		stopCh:    make(chan struct{}),
+	}
 }
 
 func (w *wsState) start(run func()) {
 	w.started.Do(func() { go run() })
+}
+
+func (w *wsState) stopped() bool {
+	select {
+	case <-w.stopCh:
+		return true
+	default:
+		return false
+	}
+}
+
+func (w *wsState) sleep(d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-w.stopCh:
+		return false
+	case <-t.C:
+		return true
+	}
+}
+
+func (w *wsState) dropCurrent() {
+	w.mu.Lock()
+	conn := w.conn
+	w.conn = nil
+	if conn != nil && w.downSince.IsZero() {
+		w.downSince = time.Now()
+	}
+	w.mu.Unlock()
+	if conn != nil {
+		_ = conn.Close()
+	}
+}
+
+func (w *wsState) close() {
+	w.closeOnce.Do(func() { close(w.stopCh) })
+	w.dropCurrent()
 }
 
 func (w *wsState) connected() bool {
@@ -128,11 +172,16 @@ func wsSequence() string {
 // wsRun 常驻：没 token 就等；有 token 就建一条实时连接，断了按退避重连。
 func (c *Client) wsRun() {
 	for {
+		if c.ws.stopped() {
+			return
+		}
 		c.mu.Lock()
 		token, apiKey, appid, region := c.token, c.apiKey, c.cfg.AppID, c.region
 		c.mu.Unlock()
 		if token == "" {
-			time.Sleep(15 * time.Second)
+			if !c.ws.sleep(15 * time.Second) {
+				return
+			}
 			continue
 		}
 		var err error
@@ -144,6 +193,9 @@ func (c *Client) wsRun() {
 		}
 		if err == nil && token != "" {
 			err = c.wsSession(region, token, apiKey, appid)
+			if c.ws.stopped() {
+				return
+			}
 			c.ws.mu.Lock()
 			c.ws.fails++
 			fails := c.ws.fails
@@ -165,7 +217,9 @@ func (c *Client) wsRun() {
 				}
 			}
 			log.Printf("ewelink 实时连接断开: %v；%v 后重连", err, delay)
-			time.Sleep(delay)
+			if !c.ws.sleep(delay) {
+				return
+			}
 			continue
 		}
 		// 补 apikey 失败：按同样的退避节奏重试
@@ -178,7 +232,9 @@ func (c *Client) wsRun() {
 			delay = time.Minute
 		}
 		log.Printf("ewelink 实时连接等待凭据恢复: %v；%v 后重试", err, delay)
-		time.Sleep(delay)
+		if !c.ws.sleep(delay) {
+			return
+		}
 	}
 }
 

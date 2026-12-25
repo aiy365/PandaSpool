@@ -26,13 +26,14 @@ func Open(dataDir string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Join(dataDir, "files"), 0o700); err != nil {
 		return nil, err
 	}
-	dsn := filepath.Join(dataDir, "app.sqlite3") + "?_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)&_pragma=journal_mode(WAL)"
+	dsn := filepath.Join(dataDir, "app.sqlite3") + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(ON)"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
 	}
 	s := &Store{DB: db, DataDir: dataDir}
 	if err := s.migrate(); err != nil {
+		_ = db.Close()
 		return nil, err
 	}
 	cfg := s.LoadSettings()
@@ -329,6 +330,24 @@ func (s *Store) LoadSettings() Settings {
 	if out.Automations.PrintBoostMinutes <= 0 {
 		out.Automations.PrintBoostMinutes = 10
 	}
+	if out.Automations.ColdBoostMinutes <= 0 {
+		out.Automations.ColdBoostMinutes = 20
+	}
+	if out.Automations.NotifyDelayMinutes <= 0 {
+		out.Automations.NotifyDelayMinutes = 15
+	}
+	if out.Pomodoro.WorkMin <= 0 {
+		out.Pomodoro.WorkMin = 25
+	}
+	if out.Pomodoro.BreakMin <= 0 {
+		out.Pomodoro.BreakMin = 5
+	}
+	if out.Pomodoro.LongBreakMin <= 0 {
+		out.Pomodoro.LongBreakMin = 15
+	}
+	if out.Pomodoro.LongEvery <= 0 {
+		out.Pomodoro.LongEvery = 4
+	}
 	if out.Site.Title == "" {
 		out.Site.Title = "PandaSpool"
 	}
@@ -338,13 +357,24 @@ func (s *Store) LoadSettings() Settings {
 
 func (s *Store) SaveSettings(in Settings) error {
 	cur := s.LoadSettings()
-	if in.Bambu.Password == "" {
+
+	newBambuPass := in.Bambu.Password != "" && in.Bambu.Password != "********" && cur.Bambu.Password != "" && in.Bambu.Password != cur.Bambu.Password
+	bambuAccChanged := in.Bambu.Account != "" && cur.Bambu.Account != "" && in.Bambu.Account != cur.Bambu.Account
+	if in.Bambu.Password == "" || in.Bambu.Password == "********" {
 		in.Bambu.Password = cur.Bambu.Password
 	}
-	if in.Bambu.AccessToken == "" {
-		in.Bambu.AccessToken = cur.Bambu.AccessToken
+	if in.Bambu.AccessToken == "" || in.Bambu.AccessToken == "********" {
+		if newBambuPass || bambuAccChanged {
+			in.Bambu.AccessToken = ""
+		} else {
+			in.Bambu.AccessToken = cur.Bambu.AccessToken
+		}
 	}
-	newEWPass := in.EWeLink.Password != "" && in.EWeLink.Password != cur.EWeLink.Password
+	if in.Bambu.LanCode == "" || in.Bambu.LanCode == "********" {
+		in.Bambu.LanCode = cur.Bambu.LanCode
+	}
+
+	newEWPass := in.EWeLink.Password != "" && in.EWeLink.Password != "********" && in.EWeLink.Password != cur.EWeLink.Password
 	ewAccountChanged := in.EWeLink.Account != "" && in.EWeLink.Account != cur.EWeLink.Account
 	if in.EWeLink.Password == "" || in.EWeLink.Password == "********" {
 		in.EWeLink.Password = cur.EWeLink.Password
@@ -374,6 +404,7 @@ func (s *Store) SaveSettings(in Settings) error {
 		in.EWeLink.Actuators = cur.EWeLink.Actuators
 	}
 	in.EWeLink.normalize()
+
 	newEzSecret := in.Ezviz.AppSecret != "" && in.Ezviz.AppSecret != "********" && in.Ezviz.AppSecret != cur.Ezviz.AppSecret
 	ezKeyChanged := in.Ezviz.AppKey != "" && in.Ezviz.AppKey != cur.Ezviz.AppKey
 	if in.Ezviz.AppSecret == "" || in.Ezviz.AppSecret == "********" {
@@ -391,20 +422,21 @@ func (s *Store) SaveSettings(in Settings) error {
 	if in.Ezviz.TokenExpireAt == 0 && !newEzSecret && !ezKeyChanged {
 		in.Ezviz.TokenExpireAt = cur.Ezviz.TokenExpireAt
 	}
-	if in.Bambu.Password == "" || in.Bambu.Password == "********" {
-		in.Bambu.Password = cur.Bambu.Password
-	}
-	if in.Bambu.AccessToken == "" || in.Bambu.AccessToken == "********" {
-		in.Bambu.AccessToken = cur.Bambu.AccessToken
-	}
-	if in.Bambu.LanCode == "" || in.Bambu.LanCode == "********" {
-		in.Bambu.LanCode = cur.Bambu.LanCode
-	}
+
 	if in.Automations.WeComSecret == "" || in.Automations.WeComSecret == "********" {
 		in.Automations.WeComSecret = cur.Automations.WeComSecret
 	}
 	if in.Automations.WeComAESKey == "" || in.Automations.WeComAESKey == "********" {
 		in.Automations.WeComAESKey = cur.Automations.WeComAESKey
+	}
+	if in.Automations.LarkWebhook == "" || in.Automations.LarkWebhook == "********" {
+		in.Automations.LarkWebhook = cur.Automations.LarkWebhook
+	}
+	if in.Automations.PushPlusToken == "" || in.Automations.PushPlusToken == "********" {
+		in.Automations.PushPlusToken = cur.Automations.PushPlusToken
+	}
+	if in.Automations.WxPusherAppToken == "" || in.Automations.WxPusherAppToken == "********" {
+		in.Automations.WxPusherAppToken = cur.Automations.WxPusherAppToken
 	}
 	if in.Air.Token == "" || in.Air.Token == "********" {
 		in.Air.Token = cur.Air.Token
@@ -427,6 +459,12 @@ func (s *Store) SaveSettings(in Settings) error {
 	if in.AI.APIKey == "" || in.AI.APIKey == "********" {
 		in.AI.APIKey = cur.AI.APIKey
 	}
+	if in.Automations.PrintBoostMinutes <= 0 {
+		in.Automations.PrintBoostMinutes = cur.Automations.PrintBoostMinutes
+	}
+	if in.Automations.PrintBoostMinutes <= 0 {
+		in.Automations.PrintBoostMinutes = 10
+	}
 	if in.Automations.NotifyDelayMinutes <= 0 {
 		in.Automations.NotifyDelayMinutes = cur.Automations.NotifyDelayMinutes
 	}
@@ -439,8 +477,9 @@ func (s *Store) SaveSettings(in Settings) error {
 	if in.Automations.ColdBoostMinutes <= 0 {
 		in.Automations.ColdBoostMinutes = 20
 	}
-	if in.Weather.ColdThresholdC == 0 && cur.Weather.ColdThresholdC != 0 {
-		in.Weather.ColdThresholdC = cur.Weather.ColdThresholdC
+	if in.Weather.Name == "" && in.Weather.Lat == 0 && in.Weather.Lon == 0 && in.Weather.ColdThresholdC == 0 &&
+		(cur.Weather.Name != "" || cur.Weather.Lat != 0 || cur.Weather.Lon != 0) {
+		in.Weather = cur.Weather
 	}
 	// 番茄钟时长：没带或非法就沿用旧值，再不行给默认，别存成 0
 	if in.Pomodoro.WorkMin <= 0 {
@@ -477,13 +516,16 @@ func (s *Store) SaveSettings(in Settings) error {
 
 func Redact(in Settings) Settings {
 	if in.Bambu.Password != "" {
-		in.Bambu.Password = ""
+		in.Bambu.Password = "********"
 	}
 	if in.Bambu.AccessToken != "" {
 		in.Bambu.AccessToken = "********"
 	}
+	if in.Bambu.LanCode != "" {
+		in.Bambu.LanCode = "********"
+	}
 	if in.EWeLink.Password != "" {
-		in.EWeLink.Password = ""
+		in.EWeLink.Password = "********"
 	}
 	if in.EWeLink.AppSecret != "" {
 		in.EWeLink.AppSecret = "********"
@@ -496,9 +538,6 @@ func Redact(in Settings) Settings {
 	}
 	if in.EWeLink.UserAPIKey != "" {
 		in.EWeLink.UserAPIKey = "********"
-	}
-	if in.Bambu.LanCode != "" {
-		in.Bambu.LanCode = "********"
 	}
 	if in.Ezviz.AppSecret != "" {
 		in.Ezviz.AppSecret = "********"
@@ -514,6 +553,15 @@ func Redact(in Settings) Settings {
 	}
 	if in.Automations.WeComAESKey != "" {
 		in.Automations.WeComAESKey = "********"
+	}
+	if in.Automations.LarkWebhook != "" {
+		in.Automations.LarkWebhook = "********"
+	}
+	if in.Automations.PushPlusToken != "" {
+		in.Automations.PushPlusToken = "********"
+	}
+	if in.Automations.WxPusherAppToken != "" {
+		in.Automations.WxPusherAppToken = "********"
 	}
 	if in.Air.Token != "" {
 		in.Air.Token = "********"

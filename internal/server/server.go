@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/tls"
@@ -13,6 +14,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,6 +27,11 @@ import (
 	"pandaspool/internal/store"
 	"pandaspool/internal/weather"
 	"pandaspool/web"
+)
+
+var (
+	ipifyHTTPClient = &http.Client{Timeout: 5 * time.Second}
+	ipifyURL        = "https://api.ipify.org"
 )
 
 type Server struct {
@@ -49,11 +56,25 @@ type Server struct {
 	lastLoadedMu       sync.RWMutex
 	lastLoadedFilament string
 
+	specCacheMu   sync.Mutex
+	specCacheList []bambu.CloudFilament
+	specCacheAt   time.Time
+	specFailAt    time.Time
+
+	pomoMu  sync.Mutex
+	pomoNow func() time.Time
+
 	// 打印异常监控（printMonitorLoop）
 	monitorMu     sync.Mutex
 	monitorPrev   []byte
 	monitorPrevAt time.Time
 	monitorLast   *monitorResult
+
+	ctx       context.Context
+	cancel    context.CancelFunc
+	stopCh    chan struct{}
+	closeOnce sync.Once
+	wg        sync.WaitGroup
 }
 
 func New(dataDir, listen string) (*Server, error) {
@@ -63,14 +84,17 @@ func New(dataDir, listen string) (*Server, error) {
 	}
 	secret, err := st.SessionSecret()
 	if err != nil {
+		_ = st.Close()
 		return nil, err
 	}
 	cs := sessions.NewCookieStore(secret)
 	cs.Options = &sessions.Options{Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: 14 * 24 * 3600}
+	ctx, cancel := context.WithCancel(context.Background())
 	s := &Server{
 		st: st, sess: cs,
 		bambu: bambu.New(), ew: ewelink.New(), ez: ezviz.New(), wx: weather.New(),
 		lastOn: map[string]bool{}, nextTry: map[string]time.Time{}, switchFails: map[string]int{},
+		ctx: ctx, cancel: cancel, stopCh: make(chan struct{}),
 	}
 	if val, err := st.GetMeta("last_loaded_filament"); err == nil && val != "" {
 		s.lastLoadedFilament = val
@@ -105,19 +129,17 @@ func New(dataDir, listen string) (*Server, error) {
 		_ = s.st.SaveSettings(cfg)
 	})
 	s.Addr = listen
+	// 防慢请求头与空闲连接泄漏；不设短 WriteTimeout，避免掐断最长 150s 的 AI 视觉识别 /api/monitor/test。
+	s.ReadHeaderTimeout = 10 * time.Second
+	s.ReadTimeout = 30 * time.Second
+	s.IdleTimeout = 120 * time.Second
 	mux := http.NewServeMux()
 	mux.HandleFunc("/favicon.ico", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("/api/wecom/verify", s.verifyWeCom)
 	mux.HandleFunc("/api/notify/test", s.auth(s.testNotify))
-	mux.HandleFunc("/api/server-ip", func(w http.ResponseWriter, r *http.Request) {
-		res, err := http.Get("https://api.ipify.org")
-		if err == nil {
-			defer res.Body.Close()
-			io.Copy(w, res.Body)
-		}
-	})
+	mux.HandleFunc("/api/server-ip", s.auth(s.serverIP))
 	mux.HandleFunc("/api/health", s.health)
 	mux.HandleFunc("/api/bootstrap", s.bootstrap)
 	mux.HandleFunc("/api/setup", s.setup)
@@ -155,14 +177,76 @@ func New(dataDir, listen string) (*Server, error) {
 	mux.Handle("/", s.static())
 	s.Handler = withLog(mux)
 	s.applyIntegrations()
+	s.wg.Add(2)
 	go s.automate()
 	go s.printMonitorLoop()
 	return s, nil
 }
 
+func (s *Server) serverCtx() context.Context {
+	if s.ctx != nil {
+		return s.ctx
+	}
+	return context.Background()
+}
+
+func (s *Server) stopped() bool {
+	if s.stopCh == nil {
+		return false
+	}
+	select {
+	case <-s.stopCh:
+		return true
+	default:
+		return false
+	}
+}
+
 func (s *Server) Close() error {
-	s.st.Close()
-	return s.Server.Close()
+	s.closeOnce.Do(func() {
+		if s.cancel != nil {
+			s.cancel()
+		}
+		if s.stopCh != nil {
+			close(s.stopCh)
+		}
+	})
+	srvErr := s.Server.Close()
+	if s.bambu != nil {
+		s.bambu.Close()
+	}
+	if s.ew != nil {
+		s.ew.Close()
+	}
+	s.wg.Wait()
+	if s.st != nil {
+		_ = s.st.Close()
+	}
+	return srvErr
+}
+
+func (s *Server) serverIP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, ipifyURL, nil)
+	if err != nil {
+		return
+	}
+	res, err := ipifyHTTPClient.Do(req)
+	if err != nil {
+		return
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return
+	}
+	raw, err := io.ReadAll(io.LimitReader(res.Body, 64))
+	if err != nil {
+		return
+	}
+	ip := strings.TrimSpace(string(raw))
+	if net.ParseIP(ip) != nil {
+		_, _ = w.Write([]byte(ip))
+	}
 }
 
 // ---- 鉴权 ----
@@ -263,6 +347,7 @@ func (s *Server) authAI(next http.HandlerFunc) http.HandlerFunc {
 // ---- 基础 ----
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
 	w.Write([]byte(`{"status":"ok"}`))
 }
 
@@ -272,8 +357,13 @@ func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 	if title == "" {
 		title = "PandaSpool"
 	}
+	hasAdmin := s.st.HasAdmin()
 	w.Header().Set("Content-Type", "application/json")
-	w.Write([]byte(`{"ready":` + fmt.Sprintf("%v", s.st.HasAdmin()) + `,"needs_setup":` + fmt.Sprintf("%v", !s.st.HasAdmin()) + `,"site":{"title":"` + title + `"}}`))
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ready":       hasAdmin,
+		"needs_setup": !hasAdmin,
+		"site":        map[string]string{"title": title},
+	})
 }
 
 func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
@@ -282,13 +372,14 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
 		Username string `json:"username"`
 		Password string `json:"password"`
 	}
-	json.NewDecoder(r.Body).Decode(&req)
+	_ = json.NewDecoder(r.Body).Decode(&req)
 	if s.st.HasAdmin() {
+		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`{"status":"ok"}`))
 		return
 	}
 	if len(req.Password) < 6 {
-		http.Error(w, "密码至少 6 位", http.StatusBadRequest)
+		writeJSONErr(w, http.StatusBadRequest, "密码至少 6 位")
 		return
 	}
 	user := strings.TrimSpace(req.Username)
@@ -296,7 +387,7 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
 		user = "admin"
 	}
 	if err := s.st.SetAdmin(user, req.Password); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		writeJSONErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if title := strings.TrimSpace(req.Title); title != "" {
@@ -304,6 +395,7 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
 		cfg.Site.Title = title
 		_ = s.st.SaveSettings(cfg)
 	}
+	w.Header().Set("Content-Type", "application/json")
 	w.Write([]byte(`{"status":"ok"}`))
 }
 
@@ -337,6 +429,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	sess, _ := s.sess.Get(r, sessionName)
 	sess.Options.MaxAge = -1
 	_ = sess.Save(r, w)
+	w.Header().Set("Content-Type", "application/json")
 	w.Write([]byte(`{"status":"ok"}`))
 }
 
@@ -355,17 +448,16 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{}
 	st := s.bambu.Status()
-	if fil, col := resolveLoadedFilament(s, st, s.bambu.HasPrintState()); fil != "" {
+	printing := s.bambu.IsPrinting()
+	if fil, col := resolveLoadedFilament(s, st, printing); fil != "" {
 		st["loaded_filament"] = fil
 		if col != "" {
 			st["loaded_filament_color"] = col
 		}
 	}
-	gcode, _ := st["gcode_state"].(string)
-	stage, _ := st["stage"].(string)
 	out["machine"] = st
-	out["printing"] = bambu.PrintingFromState(gcode, stage)
-	now := time.Now()
+	out["printing"] = printing
+	now := s.now()
 	out["server_time"] = now.Unix()
 	// 区分机位环境（仓内/仓外）与移动探测环境
 	if sample, err := s.st.LatestMachineAir(); err == nil && sample != nil {
@@ -394,17 +486,25 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
 func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	if r.Method == http.MethodGet {
-		json.NewEncoder(w).Encode(store.Redact(s.st.LoadSettings()))
+		_ = json.NewEncoder(w).Encode(store.Redact(s.st.LoadSettings()))
 		return
 	}
-	var cfg store.Settings
-	if err := json.NewDecoder(r.Body).Decode(&cfg); err == nil {
-		if err := s.st.SaveSettings(cfg); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		s.applyIntegrations()
+	if r.Method != http.MethodPut && r.Method != http.MethodPost {
+		writeJSONErr(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
 	}
+	cfg := s.st.LoadSettings()
+	// 先置 nil：请求没带 actuators 时 SaveSettings 沿用现有表；显式带 [] 时清空。
+	cfg.EWeLink.Actuators = nil
+	if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
+		writeJSONErr(w, http.StatusBadRequest, "JSON 解析失败: "+err.Error())
+		return
+	}
+	if err := s.st.SaveSettings(cfg); err != nil {
+		writeJSONErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.applyIntegrations()
 	w.Write([]byte(`{"status":"ok"}`))
 }
 
@@ -443,6 +543,7 @@ func (s *Server) testBambu(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) bambuSendCode(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
 	if err := s.bambu.SendCode(); err != nil {
 		json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
 		return
@@ -451,6 +552,7 @@ func (s *Server) bambuSendCode(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) bambuVerifyCode(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
 	var req struct {
 		Code string `json:"code"`
 	}
@@ -464,6 +566,7 @@ func (s *Server) bambuVerifyCode(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) bambuToken(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
 	var req struct {
 		AccessToken string `json:"access_token"`
 	}
@@ -487,6 +590,7 @@ func (s *Server) persistBambuToken() {
 	}
 	cfg.Bambu.AccessToken = tok
 	_ = s.st.SaveSettings(cfg)
+	s.invalidateSpecCache()
 }
 
 // ---- 易微联 ----
@@ -502,6 +606,7 @@ func (s *Server) ewErr(w http.ResponseWriter, code int, err error) {
 
 // ewStatus 给设置页的"登录状态卡"：只读内存，不打云端。
 func (s *Server) ewStatus(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
 	out := s.ew.Status()
 	out["ok"] = true
 	out["devices"] = s.ew.CachedChannels()
@@ -510,6 +615,7 @@ func (s *Server) ewStatus(w http.ResponseWriter, r *http.Request) {
 
 // testEWeLink = "连接"：已有可用 token 就直接用，没有才按 refresh → 密码 补；然后重拉设备列表。
 func (s *Server) testEWeLink(w http.ResponseWriter, r *http.Request) {
+	s.ew.ResetThrottle()
 	if err := s.ew.Ensure(); err != nil {
 		s.ewErr(w, http.StatusBadGateway, err)
 		return
@@ -519,6 +625,7 @@ func (s *Server) testEWeLink(w http.ResponseWriter, r *http.Request) {
 		s.ewErr(w, http.StatusBadGateway, err)
 		return
 	}
+	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{"ok": true, "devices": devs, "status": s.ew.Status()})
 }
 
@@ -536,6 +643,7 @@ func (s *Server) ewelinkToken(w http.ResponseWriter, r *http.Request) {
 		s.ewErr(w, http.StatusBadGateway, err)
 		return
 	}
+	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{"ok": true, "devices": devs, "status": s.ew.Status()})
 }
 
@@ -572,6 +680,7 @@ func (s *Server) ewDevices(w http.ResponseWriter, r *http.Request) {
 		s.ewErr(w, http.StatusBadGateway, err)
 		return
 	}
+	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{"ok": true, "devices": devs, "status": s.ew.Status()})
 }
 
@@ -588,6 +697,7 @@ func (s *Server) ewSwitch(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{"error": err.Error(), "status": s.ew.Status(), "ms": time.Since(start).Milliseconds()})
 		return
 	}
+	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{"ok": true, "ms": time.Since(start).Milliseconds()})
 }
 
@@ -610,6 +720,7 @@ func (s *Server) weatherStatus(w http.ResponseWriter, r *http.Request) {
 			out["error"] = err.Error()
 		}
 	}
+	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(out)
 }
 
@@ -620,6 +731,7 @@ func (s *Server) weatherSearch(w http.ResponseWriter, r *http.Request) {
 		writeJSONErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{"ok": true, "places": places})
 }
 
@@ -636,6 +748,7 @@ func (s *Server) weatherTest(w http.ResponseWriter, r *http.Request) {
 		writeJSONErr(w, http.StatusBadGateway, err.Error())
 		return
 	}
+	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
 		"ok": true, "temp": temp, "updated_at": at.Unix(), "name": cfg.Weather.Name,
 		"cold": temp < cfg.Weather.ColdThresholdC, "cold_threshold_c": cfg.Weather.ColdThresholdC,
@@ -644,6 +757,7 @@ func (s *Server) weatherTest(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) testEzviz(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
 	token, err := s.ez.AccessToken()
 	if err != nil {
 		json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
@@ -659,9 +773,10 @@ func (s *Server) testEzviz(w http.ResponseWriter, r *http.Request) {
 
 // ---- 机台 / 执行器 / 摄像头 / 空气 ----
 
-// desk 供桌面观察端 / Node B 屏幕轮询：机台数据 + 番茄钟状态（屏幕本地按 server_time 走秒）。
+// desk 供桌面观察端（DeskClient.cs 扁平字段）与 Node B 屏幕 / 空气页（嵌套对象）轮询。
 func (s *Server) desk(w http.ResponseWriter, r *http.Request) {
-	s.machine(w, r)
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(s.machinePayload(true))
 }
 
 const AirFreshThresholdSec = 300 // 5 分钟无采样上报判定为离线
@@ -721,9 +836,46 @@ func formatAirMap(sample map[string]any, now time.Time) map[string]any {
 	return airMap
 }
 
+func asFloat64(v any) float64 {
+	switch t := v.(type) {
+	case float64:
+		return t
+	case float32:
+		return float64(t)
+	case int:
+		return float64(t)
+	case int64:
+		return float64(t)
+	case json.Number:
+		f, _ := t.Float64()
+		return f
+	case string:
+		f, _ := strconv.ParseFloat(strings.TrimSpace(t), 64)
+		return f
+	default:
+		return 0
+	}
+}
+
+func asOptString(v any) any {
+	if v == nil {
+		return nil
+	}
+	if s, ok := v.(string); ok {
+		return s
+	}
+	return fmt.Sprint(v)
+}
+
 func (s *Server) machine(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(s.machinePayload(false))
+}
+
+func (s *Server) machinePayload(includeFlatDesk bool) map[string]any {
 	bambuStatus := s.bambu.Status()
-	if fil, col := resolveLoadedFilament(s, bambuStatus, s.bambu.HasPrintState()); fil != "" {
+	printing := s.bambu.IsPrinting()
+	if fil, col := resolveLoadedFilament(s, bambuStatus, printing); fil != "" {
 		bambuStatus["loaded_filament"] = fil
 		if col != "" {
 			bambuStatus["loaded_filament_color"] = col
@@ -731,7 +883,7 @@ func (s *Server) machine(w http.ResponseWriter, r *http.Request) {
 	}
 	cfg := s.st.LoadSettings()
 
-	now := time.Now()
+	now := s.now()
 	var airMap map[string]any
 	if sample, err := s.st.LatestMachineAir(); err == nil && sample != nil {
 		airMap = formatAirMap(sample, now)
@@ -794,11 +946,11 @@ func (s *Server) machine(w http.ResponseWriter, r *http.Request) {
 	ezStatus["enabled"] = cfg.Ezviz.Enabled
 	ezStatus["rotation"] = cfg.Ezviz.Rotation
 	ezStatus["crop"] = cfg.Ezviz.Crop
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{
+
+	out := map[string]any{
 		"server_time": now.Unix(),
 		"bambu":       bambuStatus,
-		"printing":    s.bambu.HasPrintState(),
+		"printing":    printing,
 		"air":         airMap,
 		"air_ts":      airMap["ts"],
 		"mobile":      mobileMap,
@@ -812,7 +964,40 @@ func (s *Server) machine(w http.ResponseWriter, r *http.Request) {
 			"cold_boost_minutes":   cfg.Automations.ColdBoostMinutes,
 			"notify_delay_minutes": cfg.Automations.NotifyDelayMinutes,
 		},
-	})
+	}
+
+	if includeFlatDesk {
+		connected, _ := bambuStatus["connected"].(bool)
+		remMin := asFloat64(bambuStatus["remaining"])
+		eta := ""
+		if printing && remMin > 0 {
+			eta = now.Add(time.Duration(remMin * float64(time.Minute))).Format("15:04")
+		}
+		out["ok"] = true
+		out["connected"] = connected
+		out["gcode_state"] = asOptString(bambuStatus["gcode_state"])
+		out["stage"] = asOptString(bambuStatus["stage"])
+		out["progress"] = asFloat64(bambuStatus["progress"])
+		out["remaining_min"] = remMin
+		out["eta"] = eta
+		out["job"] = bambuStatus["subtask"]
+		out["subtask_name"] = bambuStatus["subtask"]
+		out["nozzle_temp"] = bambuStatus["nozzle_temp"]
+		out["nozzle_target"] = bambuStatus["nozzle_target"]
+		out["bed_temp"] = bambuStatus["bed_temp"]
+		out["bed_target"] = bambuStatus["bed_target"]
+		out["layer"] = bambuStatus["layer"]
+		out["total_layer"] = bambuStatus["total_layer"]
+		out["chamber_light"] = bambuStatus["chamber_light"]
+		out["work_light"] = bambuStatus["work_light"]
+		out["print_boost_active"] = bambuStatus["print_boost_active"]
+		out["loaded_filament"] = bambuStatus["loaded_filament"]
+		out["pm25"] = airMap["pm25"]
+		out["t_c"] = airMap["t_c"]
+		out["rh"] = airMap["rh"]
+		out["presence"] = airMap["presence"]
+	}
+	return out
 }
 
 // weatherInfo 给机台页 / 自动化用的天气摘要：气温、是否低温模式、模式说明。
@@ -880,12 +1065,16 @@ func (s *Server) actuator(w http.ResponseWriter, r *http.Request) {
 	s.lastOn[ref] = body.On
 	delete(s.nextTry, ref)
 	s.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
 	w.Write([]byte(`{"status":"ok"}`))
 }
 
 // a1CameraJPEG 从 A1 内置摄像头取一帧（LAN 直连 chamber-image 协议：
 // 6000 端口 TLS + 80 字节鉴权块 + 16 字节帧头 + JPEG）。
 func a1CameraJPEG(ip, accessCode string) ([]byte, error) {
+	if h, _, err := net.SplitHostPort(ip); err == nil {
+		ip = h
+	}
 	raw, err := net.DialTimeout("tcp", net.JoinHostPort(ip, "6000"), 5*time.Second)
 	if err != nil {
 		return nil, err
@@ -1037,21 +1226,31 @@ func (s *Server) ingestAir(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 带上打印状态：空气节点据此做动态采样（打印中高频、空闲降频省激光）
-	w.Write([]byte(`{"status":"ok","printing":` + fmt.Sprintf("%v", printing) + `}`))
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "printing": printing})
 }
 
 // ---- 云端耗材目录缓存（ingest 每 30~300 秒一次，不能每条样本都打拓竹 API）----
-var (
-	specCacheMu   sync.Mutex
-	specCacheList []bambu.CloudFilament
-	specCacheAt   time.Time
-)
+
+func (s *Server) invalidateSpecCache() {
+	s.specCacheMu.Lock()
+	s.specCacheList = nil
+	s.specCacheAt = time.Time{}
+	s.specFailAt = time.Time{}
+	s.specCacheMu.Unlock()
+}
 
 func (s *Server) cloudSpecsCached() ([]bambu.CloudFilament, error) {
-	specCacheMu.Lock()
-	defer specCacheMu.Unlock()
-	if specCacheList != nil && time.Since(specCacheAt) < 10*time.Minute {
-		return specCacheList, nil
+	s.specCacheMu.Lock()
+	defer s.specCacheMu.Unlock()
+	if s.specCacheList != nil && time.Since(s.specCacheAt) < 10*time.Minute {
+		return s.specCacheList, nil
+	}
+	if !s.specFailAt.IsZero() && time.Since(s.specFailAt) < 2*time.Minute {
+		if s.specCacheList != nil && time.Since(s.specCacheAt) < time.Hour {
+			return s.specCacheList, nil
+		}
+		return nil, fmt.Errorf("bambu cloud catalog fetch throttled after recent error")
 	}
 	ad, err := s.cloudAdapter()
 	if err != nil {
@@ -1059,9 +1258,13 @@ func (s *Server) cloudSpecsCached() ([]bambu.CloudFilament, error) {
 	}
 	list, err := ad.ListFilaments()
 	if err != nil {
+		s.specFailAt = time.Now()
+		if s.specCacheList != nil && time.Since(s.specCacheAt) < time.Hour {
+			return s.specCacheList, nil
+		}
 		return nil, err
 	}
-	specCacheList, specCacheAt = list, time.Now()
+	s.specCacheList, s.specCacheAt, s.specFailAt = list, time.Now(), time.Time{}
 	return list, nil
 }
 
@@ -1278,7 +1481,7 @@ func (s *Server) weComAccessToken(cfg store.Settings) (string, error) {
 	if corp == "" || secret == "" {
 		return "", fmt.Errorf("企业ID或应用Secret还没填")
 	}
-	res, err := http.Get(fmt.Sprintf("https://qyapi.weixin.qq.com/cgi-bin/gettoken?corpid=%s&corpsecret=%s", corp, secret))
+	res, err := wecomHTTPClient.Get(fmt.Sprintf("%s/cgi-bin/gettoken?corpid=%s&corpsecret=%s", wecomBaseURL, url.QueryEscape(corp), url.QueryEscape(secret)))
 	if err != nil {
 		return "", fmt.Errorf("连不上企业微信: %v", err)
 	}
@@ -1326,6 +1529,7 @@ func (s *Server) testNotify(w http.ResponseWriter, r *http.Request) {
 	}
 
 	go s.sendWebhookNotification("🔧 PandaSpool 连通性测试", st)
+	w.Header().Set("Content-Type", "application/json")
 	w.Write([]byte(`{"status":"ok"}`))
 }
 
@@ -1345,10 +1549,12 @@ func (s *Server) static() http.HandlerFunc {
 
 func (s *Server) applyIntegrations() {
 	cfg := s.st.LoadSettings()
+	s.invalidateSpecCache()
 	s.bambu.Configure(cfg.Bambu.Region, cfg.Bambu.Account, cfg.Bambu.Password, cfg.Bambu.PrinterSN, cfg.Bambu.AccessToken)
 	s.bambu.ConfigureLAN(cfg.Bambu.LanHost, cfg.Bambu.LanCode, cfg.Bambu.PrinterSN)
 	s.bambu.SetBoostMinutes(cfg.Automations.PrintBoostMinutes)
 	s.bambu.Reconnect()
+	s.persistBambuToken()
 	s.ew.Configure(ewelink.Config{
 		Region:        cfg.EWeLink.Region,
 		Account:       cfg.EWeLink.Account,
@@ -1368,12 +1574,13 @@ func (s *Server) applyIntegrations() {
 // dailyAirPrune 每天一次清理超过两年的原始空气样本（空间护栏：单节点约
 // 40MB/年，2 年滚动上限让库永不无限膨胀；两年内的细节曲线全部保留）。
 func (s *Server) dailyAirPrune() {
-	today := time.Now().Format("2006-01-02")
+	now := s.now()
+	today := pomoTodayAt(now)
 	if s.lastAirPrune == today {
 		return
 	}
 	s.lastAirPrune = today
-	cutoff := time.Now().AddDate(-2, 0, 0).Unix()
+	cutoff := now.AddDate(-2, 0, 0).Unix()
 	if res, err := s.st.DB.Exec(`DELETE FROM air_samples WHERE ts < ?`, cutoff); err == nil {
 		if n, _ := res.RowsAffected(); n > 0 {
 			log.Printf("空气日志维护: 清理 %d 条超过两年的样本", n)
@@ -1389,7 +1596,7 @@ func (s *Server) latestPresence(maxAge time.Duration) (present, ok bool) {
 		return false, false
 	}
 	ts, _ := sample["ts"].(int64)
-	if ts == 0 || time.Since(time.Unix(ts, 0)) > maxAge {
+	if ts == 0 || s.now().Sub(time.Unix(ts, 0)) > maxAge {
 		return false, false
 	}
 	data, _ := sample["data"].(map[string]any)
@@ -1401,63 +1608,86 @@ func (s *Server) latestPresence(maxAge time.Duration) (present, ok bool) {
 // （状态来自实时连接推送，稳态下零云端调用）；失败按 30s→10min 退避；
 // 用户刚手动改过的通道在覆盖窗口内不接管。每小时做一次 token 维护（链式续期）。
 func (s *Server) automate() {
+	defer s.wg.Done()
+	ticker := time.NewTicker(10 * time.Second)
+	defer ticker.Stop()
 	for {
-		time.Sleep(10 * time.Second)
-		s.tickNotifications()
-		s.dailyAirPrune()
-		s.pomodoroTick()
-		if time.Since(s.lastMaintain) > time.Hour {
-			s.lastMaintain = time.Now()
-			if err := s.ew.Maintain(); err != nil {
-				log.Printf("ewelink token 维护: %v", err)
-			}
+		select {
+		case <-s.stopCh:
+			return
+		case <-ticker.C:
+			s.safeAutomateStep()
 		}
-		cfg := s.st.LoadSettings()
-		ew := cfg.EWeLink
-		// 酷宅不再向第三方 APPID 的实时连接推送状态：绑定过的设备每 20 秒 WS query 一次；
-		// 实时连接没建立时每 60 秒走一次 REST 全量快照兜底
-		s.stateTicks++
-		refs := []string{}
-		for _, a := range ew.Actuators {
-			if a.Ref != "" {
-				refs = append(refs, a.Ref)
-			}
+	}
+}
+
+func (s *Server) safeAutomateStep() {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("[automate] panic recovered: %v", r)
 		}
-		if len(refs) > 0 {
-			if s.ew.Connected() {
-				if s.stateTicks%2 == 0 {
-					s.ew.RefreshState(refs)
+	}()
+	if s.stopped() {
+		return
+	}
+	s.automateStep()
+}
+
+func (s *Server) automateStep() {
+	s.tickNotifications()
+	s.dailyAirPrune()
+	s.pomodoroTick()
+	if time.Since(s.lastMaintain) > time.Hour {
+		s.lastMaintain = time.Now()
+		if err := s.ew.Maintain(); err != nil {
+			log.Printf("ewelink token 维护: %v", err)
+		}
+	}
+	cfg := s.st.LoadSettings()
+	ew := cfg.EWeLink
+	// 酷宅不再向第三方 APPID 的实时连接推送状态：绑定过的设备每 20 秒 WS query 一次；
+	// 实时连接没建立时每 60 秒走一次 REST 全量快照兜底
+	s.stateTicks++
+	refs := []string{}
+	for _, a := range ew.Actuators {
+		if a.Ref != "" {
+			refs = append(refs, a.Ref)
+		}
+	}
+	if len(refs) > 0 {
+		if s.ew.Connected() {
+			if s.stateTicks%2 == 0 {
+				s.ew.RefreshState(refs)
+			}
+		} else if s.stateTicks%6 == 0 {
+			_, _ = s.ew.ReloadDevices()
+		}
+	}
+	if ref := ew.RoleRef("box_print"); ref != "" {
+		on := false
+		if cold, ok := s.weatherInfo(cfg)["cold"].(bool); ok && cold {
+			// 低温模式（室外气温低于阈值）：打印中保持关闭（别把室内暖气抽走），
+			// 打印结束后开 cold_boost_minutes 把废气排掉
+			on = cfg.Automations.ColdBoostMinutes > 0 && s.bambu.FinishedWithin(cfg.Automations.ColdBoostMinutes)
+		} else {
+			// 仓内打印加强：有人在打印间立即开启（LD2410C 真值，开关默认开）；
+			// 没人时看打印状态——打印中或打印后加强窗口内维持，冷却结束关闭。
+			on = cfg.Automations.PrintBoostMinutes > 0 && s.bambu.PrintingOrBoost(cfg.Automations.PrintBoostMinutes)
+			if cfg.Automations.RoomOnPresence {
+				if p, ok := s.latestPresence(30 * time.Minute); ok && p {
+					on = true
 				}
-			} else if s.stateTicks%6 == 0 {
-				_, _ = s.ew.ReloadDevices()
 			}
 		}
-		if ref := ew.RoleRef("box_print"); ref != "" {
-			on := false
-			if cold, ok := s.weatherInfo(cfg)["cold"].(bool); ok && cold {
-				// 低温模式（室外气温低于阈值）：打印中保持关闭（别把室内暖气抽走），
-				// 打印结束后开 cold_boost_minutes 把废气排掉
-				on = cfg.Automations.ColdBoostMinutes > 0 && s.bambu.FinishedWithin(cfg.Automations.ColdBoostMinutes)
-			} else {
-				// 仓内打印加强：有人在打印间立即开启（LD2410C 真值，开关默认开）；
-				// 没人时看打印状态——打印中或打印后加强窗口内维持，冷却结束关闭。
-				on = cfg.Automations.PrintBoostMinutes > 0 && s.bambu.PrintingOrBoost(cfg.Automations.PrintBoostMinutes)
-				if cfg.Automations.RoomOnPresence {
-					if p, ok := s.latestPresence(30 * time.Minute); ok && p {
-						on = true
-					}
-				}
-			}
-			s.switchOnce(cfg, ref, on)
-		}
-		if ref := ew.RoleRef("box_always"); ref != "" {
-			s.switchOnce(cfg, ref, cfg.Automations.BoxAlwaysOn)
-		}
-		if ref := ew.RoleRef("room"); cfg.Automations.RoomOnPresence && ref != "" {
-			// 仓外：30 分钟内有人就开，没人就关（开关关掉则这一路只手动）
-			p, ok := s.latestPresence(30 * time.Minute)
-			s.switchOnce(cfg, ref, ok && p)
-		}
+		s.switchOnce(cfg, ref, on)
+	}
+	if ref := ew.RoleRef("box_always"); ref != "" {
+		s.switchOnce(cfg, ref, cfg.Automations.BoxAlwaysOn)
+	}
+	if ref := ew.RoleRef("room"); cfg.Automations.RoomOnPresence && ref != "" {
+		// 仓外：30 分钟内有人就开，没人就关（开关关掉则这一路只手动）
+		p, ok := s.latestPresence(30 * time.Minute)
+		s.switchOnce(cfg, ref, ok && p)
 	}
 }
 
